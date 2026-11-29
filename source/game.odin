@@ -81,7 +81,8 @@ ray_intersects_sphere :: proc(sphere: rl.Vector4, ray: Ray) -> rl.Vector4 {
 }
 
 draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, height: int) {
-	sphere := rl.Vector4{f32(1 * m.sin(rl.GetTime())), 2, 0, 1} // w means radius
+	light := rl.Vector4{1, 1, 1, 1} // w means intensity
+	sphere := rl.Vector4{0, 2, 0, 1} // w means radius
 
 	// "real-world" steps
 	step_x := 1.0 / f32(width)
@@ -100,10 +101,13 @@ draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, heig
 				),
 			}
 			if v := ray_intersects_sphere(sphere, ray); v.w > 0 {
-				pixels[sy * width + sx] = rl.Color {
-					u8(255 * (v.x + 1) / 2),
-					u8(255 * (v.y + 1) / 2),
-					u8(255 * (v.z + 1) / 2),
+				to_light_vec := l.normalize((ray.origin + ray.dir * v.w) + light.xyz)
+				luminosity := l.dot(v.xyz, to_light_vec)
+				luminosity = 0 if luminosity < 0 else luminosity
+				pixels[sy * width + sx] = {
+					u8(m.min(255, luminosity * 255 * light.w)),
+					u8(m.min(255, luminosity * 255 * light.w)),
+					u8(m.min(255, luminosity * 255 * light.w)),
 					255,
 				}
 			}
@@ -111,16 +115,33 @@ draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, heig
 	}
 }
 
+// TODO: Lambertian shading
+// TODO: Phong-Blinn shading
+// TODO: Triangle intersections
+// TODO: Reflective surfaces
+
 draw :: proc() {
 	sp := get_screen_plane(f32(RENDER_WIDTH) / f32(RENDER_HEIGHT), 90)
 	mem.zero_slice(g.screen_data[:])
 	draw_cast_rays(g.screen_data[:], sp, RENDER_WIDTH, RENDER_HEIGHT)
 	screen_tex := rl.LoadTextureFromImage(g.screen_img)
+	wsz := [2]i32{rl.GetRenderWidth(), rl.GetRenderHeight()}
+	// x/y start of centered render rect sized by SCALE
+	rect_start := rl.Vector2 {
+		(f32(wsz.x) - f32(RENDER_WIDTH) * SCALE) / 2,
+		(f32(wsz.y) - f32(RENDER_HEIGHT) * SCALE) / 2,
+	}
 
 	rl.BeginDrawing()
 	rl.ClearBackground(rl.BLACK)
-	rl.DrawRectangle(0, 0, RENDER_WIDTH * SCALE, RENDER_HEIGHT * SCALE, rl.GRAY)
-	rl.DrawTextureEx(screen_tex, 0, 0, SCALE, rl.WHITE)
+	rl.DrawRectangle(
+		i32(rect_start.x),
+		i32(rect_start.y),
+		RENDER_WIDTH * SCALE,
+		RENDER_HEIGHT * SCALE,
+		rl.GRAY,
+	)
+	rl.DrawTextureEx(screen_tex, rect_start, 0, SCALE, rl.WHITE)
 	rl.EndDrawing()
 	rl.UnloadTexture(screen_tex)
 }
