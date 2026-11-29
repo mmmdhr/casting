@@ -27,27 +27,42 @@ created.
 
 package game
 
+import "core:fmt"
+import m "core:math"
 import rl "vendor:raylib"
-
-PIXEL_WINDOW_HEIGHT :: 180
 
 Game_Memory :: struct {
 	run: bool,
+	fov: f32,
 }
 
 g: ^Game_Memory
 
 update :: proc() {
-
 	if rl.IsKeyPressed(.ESCAPE) {
 		g.run = false
 	}
 }
 
+SCREEN_WIDTH :: 200
+SCREEN_HEIGHT :: 200
+AR :: SCREEN_WIDTH / SCREEN_HEIGHT
+
+// returns the upper-left corner of the screen plane
+// w stores aspect ratio
+get_screen_plane :: proc(ar: f32, fov_deg: f32) -> rl.Vector4 {
+	HALF_SCREEN_WIDTH :: 0.5
+	theta := fov_deg / 2
+	adjacent_leg := HALF_SCREEN_WIDTH / m.tan(m.to_radians(theta))
+	return rl.Vector4{adjacent_leg, HALF_SCREEN_WIDTH, (1 / ar) / 2, ar}
+}
+
 draw :: proc() {
+	sp := get_screen_plane(AR, g.fov)
+	_ = sp
 	rl.BeginDrawing()
 	rl.ClearBackground(rl.BLACK)
-
+	rl.DrawRectangle(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, rl.DARKGRAY)
 	rl.EndDrawing()
 }
 
@@ -63,9 +78,8 @@ game_update :: proc() {
 @(export)
 game_init_window :: proc() {
 	rl.SetConfigFlags({.WINDOW_RESIZABLE, .VSYNC_HINT})
-	rl.InitWindow(1280, 720, "Odin + Raylib + Hot Reload template!")
-	rl.SetWindowPosition(200, 200)
-	rl.SetTargetFPS(500)
+	rl.InitWindow(200, 200, "caster")
+	rl.SetTargetFPS(5)
 	rl.SetExitKey(nil)
 }
 
@@ -74,6 +88,7 @@ game_init :: proc() {
 	g = new(Game_Memory)
 
 	g^ = Game_Memory {
+		fov = 90,
 		run = true,
 	}
 
@@ -115,6 +130,7 @@ game_memory_size :: proc() -> int {
 @(export)
 game_hot_reloaded :: proc(mem: rawptr) {
 	g = (^Game_Memory)(mem)
+	fmt.println(get_screen_plane(f32(SCREEN_WIDTH) / f32(SCREEN_HEIGHT), 90))
 
 	// Here you can also set your own global variables. A good idea is to make
 	// your global variables into pointers that point to something inside `g`.
