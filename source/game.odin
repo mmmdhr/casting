@@ -43,6 +43,16 @@ Ray :: struct {
 	origin, dir: rl.Vector3,
 }
 
+Sphere :: struct {
+	using _: rl.Vector4,
+	color:   rl.Color,
+}
+
+Scene :: struct {
+	spheres: [2]Sphere,
+	lights:  [2]rl.Vector4,
+}
+
 g: ^Game_Memory
 
 update :: proc() {
@@ -51,10 +61,14 @@ update :: proc() {
 	}
 }
 
-RENDER_WIDTH :: 150
-RENDER_HEIGHT :: 100
-SCALE :: 3.6
+RENDER_WIDTH :: 400
+RENDER_HEIGHT :: 400
+SCALE :: 1
 
+scene: Scene = {
+	spheres = {{{1, 3, 0, 1}, rl.RED}, {{-1.4, 3.5, 0, 1}, rl.BLUE}},
+	lights  = {{-2, 1, 2, 0.8}, {10, 1, 10, 0.5}},
+}
 // returns the upper-left corner of the XZ-screen plane
 // w stores aspect ratio
 get_screen_plane :: proc(ar: f32, fov_deg: f32) -> rl.Vector4 {
@@ -80,10 +94,32 @@ ray_intersects_sphere :: proc(sphere: rl.Vector4, ray: Ray) -> rl.Vector4 {
 	return rl.Vector4{normal.x, normal.y, normal.z, distance}
 }
 
-draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, height: int) {
-	light := rl.Vector4{1, 1, 1, 1} // w means intensity
-	sphere := rl.Vector4{0, 2, 0, 1} // w means radius
+shade_pixel :: proc(ray: Ray, intersection: rl.Vector4, base_color: rl.Color) -> rl.Color {
+	AMBIENT_LIGHT_INTENSITY :: 0.25
 
+	// Ambient shading
+	luminosity: f32 = AMBIENT_LIGHT_INTENSITY
+	for light in scene.lights {
+		to_light_vec := l.normalize((ray.origin + ray.dir * intersection.w) + light.xyz)
+		to_cam_vec := l.normalize((ray.origin + ray.dir * intersection.w))
+		middle_vector := l.normalize(to_light_vec + to_cam_vec)
+		// Lambertian
+		impact := 0.7 * m.max(0, l.dot(intersection.xyz, to_light_vec))
+		// Phong-Blinn
+		impact += m.pow(m.max(0, l.dot(intersection.xyz, middle_vector)), 100)
+
+		luminosity += impact * light.w
+	}
+
+	return {
+		u8(m.min(255, luminosity * f32(base_color.r))),
+		u8(m.min(255, luminosity * f32(base_color.g))),
+		u8(m.min(255, luminosity * f32(base_color.b))),
+		255,
+	}
+}
+
+draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, height: int) {
 	// "real-world" steps
 	step_x := 1.0 / f32(width)
 	step_z := 2 * screen_plane.z / f32(height)
@@ -96,32 +132,36 @@ draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, heig
 					rl.Vector3 {
 						screen_plane.x + step_x * (f32(wx) - 0.5),
 						screen_plane.y,
-						screen_plane.z - step_z * (f32(wz) - 0.5),
+						screen_plane.z - step_z * (f32(wz) + 0.5),
 					},
 				),
 			}
-			if v := ray_intersects_sphere(sphere, ray); v.w > 0 {
-				to_light_vec := l.normalize((ray.origin + ray.dir * v.w) + light.xyz)
-				luminosity := l.dot(v.xyz, to_light_vec)
-				luminosity = 0 if luminosity < 0 else luminosity
-				pixels[sy * width + sx] = {
-					u8(m.min(255, luminosity * 255 * light.w)),
-					u8(m.min(255, luminosity * 255 * light.w)),
-					u8(m.min(255, luminosity * 255 * light.w)),
-					255,
+			// consider object ordering
+			closest_intersection: rl.Vector4 = {0, 0, 0, -1}
+			closest_sphere_index := -1
+			for sphere, ix in scene.spheres {
+				if i := ray_intersects_sphere(sphere, ray); i.w > 0 {
+					if closest_intersection.w == -1 || i.w < closest_intersection.w {
+						closest_sphere_index = ix
+						closest_intersection = i
+					}
 				}
 			}
+			if closest_intersection.w == -1 {continue}
+			pixels[sy * width + sx] = shade_pixel(
+				ray,
+				closest_intersection,
+				scene.spheres[closest_sphere_index].color,
+			)
 		}
 	}
 }
 
-// TODO: Lambertian shading
-// TODO: Phong-Blinn shading
 // TODO: Triangle intersections
 // TODO: Reflective surfaces
 
 draw :: proc() {
-	sp := get_screen_plane(f32(RENDER_WIDTH) / f32(RENDER_HEIGHT), 90)
+	sp := get_screen_plane(f32(RENDER_WIDTH) / f32(RENDER_HEIGHT), 80)
 	mem.zero_slice(g.screen_data[:])
 	draw_cast_rays(g.screen_data[:], sp, RENDER_WIDTH, RENDER_HEIGHT)
 	screen_tex := rl.LoadTextureFromImage(g.screen_img)
@@ -157,9 +197,10 @@ game_update :: proc() {
 
 @(export)
 game_init_window :: proc() {
+	rl.SetTraceLogLevel(.WARNING)
 	rl.SetConfigFlags({.WINDOW_RESIZABLE, .VSYNC_HINT})
 	rl.InitWindow(200, 200, "caster")
-	rl.SetTargetFPS(20)
+	rl.SetTargetFPS(10)
 	rl.SetExitKey(nil)
 }
 
