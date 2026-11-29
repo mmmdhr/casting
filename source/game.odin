@@ -27,13 +27,18 @@ created.
 
 package game
 
-import "core:fmt"
+// import "core:fmt"
 import m "core:math"
+import l "core:math/linalg"
 import rl "vendor:raylib"
 
 Game_Memory :: struct {
 	run: bool,
 	fov: f32,
+}
+
+Ray :: struct {
+	origin, dir: rl.Vector3,
 }
 
 g: ^Game_Memory
@@ -44,25 +49,65 @@ update :: proc() {
 	}
 }
 
-SCREEN_WIDTH :: 200
-SCREEN_HEIGHT :: 200
-AR :: SCREEN_WIDTH / SCREEN_HEIGHT
+SCREEN_WIDTH :: 500
+SCREEN_HEIGHT :: 400
 
-// returns the upper-left corner of the screen plane
+// returns the upper-left corner of the XZ-screen plane
 // w stores aspect ratio
 get_screen_plane :: proc(ar: f32, fov_deg: f32) -> rl.Vector4 {
 	HALF_SCREEN_WIDTH :: 0.5
 	theta := fov_deg / 2
 	adjacent_leg := HALF_SCREEN_WIDTH / m.tan(m.to_radians(theta))
-	return rl.Vector4{adjacent_leg, HALF_SCREEN_WIDTH, (1 / ar) / 2, ar}
+	return rl.Vector4{-HALF_SCREEN_WIDTH, adjacent_leg, (1 / ar) / 2, ar}
+}
+
+// returns distance if ray intersects sphere and -1 otherwise
+ray_intersects_sphere :: proc(sphere: rl.Vector4, ray: Ray) -> f32 {
+	k := ray.origin - sphere.xyz
+	A: f32 = 1.0
+	B: f32 = l.dot(2 * ray.dir, k)
+	C: f32 = m.pow(l.length(k), 2) - m.pow(sphere.w, 2)
+
+	distance: f32 = -1
+	if D := m.pow(B, 2) - 4 * A * C; D >= 0 {
+		distance = (-B + m.sqrt(D)) / 2
+	}
+	return distance
+}
+
+draw_cast_rays :: proc(screen_plane: rl.Vector4, width, height: int) {
+	sphere := rl.Vector4{0, 2, 0, 1} // w means radius
+
+	// "real-world" steps
+	step_x := 1.0 / f32(width)
+	step_z := 2 * screen_plane.z / f32(height)
+	for sy in 0 ..< height {
+		for sx in 0 ..< width {
+			wx, wz := sx, sy
+			ray := Ray {
+				origin = {0, 0, 0},
+				dir    = l.normalize(
+					rl.Vector3 {
+						screen_plane.x + step_x * (f32(wx) - 0.5),
+						screen_plane.y,
+						screen_plane.z - step_z * (f32(wz) - 0.5),
+					},
+				),
+			}
+			if v := ray_intersects_sphere(sphere, ray); v > 0 {
+				rl.DrawPixel(i32(sx), i32(sy), rl.LIME)
+			}
+		}
+	}
 }
 
 draw :: proc() {
-	sp := get_screen_plane(AR, g.fov)
+	sp := get_screen_plane(f32(SCREEN_WIDTH) / f32(SCREEN_HEIGHT), 90)
 	_ = sp
 	rl.BeginDrawing()
 	rl.ClearBackground(rl.BLACK)
 	rl.DrawRectangle(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, rl.DARKGRAY)
+	draw_cast_rays(sp, SCREEN_WIDTH, SCREEN_HEIGHT)
 	rl.EndDrawing()
 }
 
@@ -130,8 +175,6 @@ game_memory_size :: proc() -> int {
 @(export)
 game_hot_reloaded :: proc(mem: rawptr) {
 	g = (^Game_Memory)(mem)
-	fmt.println(get_screen_plane(f32(SCREEN_WIDTH) / f32(SCREEN_HEIGHT), 90))
-
 	// Here you can also set your own global variables. A good idea is to make
 	// your global variables into pointers that point to something inside `g`.
 }
