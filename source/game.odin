@@ -27,14 +27,16 @@ created.
 
 package game
 
+import "core:mem"
 // import "core:fmt"
 import m "core:math"
 import l "core:math/linalg"
 import rl "vendor:raylib"
 
 Game_Memory :: struct {
-	run: bool,
-	fov: f32,
+	run:         bool,
+	screen_data: [dynamic]rl.Color,
+	screen_img:  rl.Image,
 }
 
 Ray :: struct {
@@ -49,8 +51,9 @@ update :: proc() {
 	}
 }
 
-SCREEN_WIDTH :: 500
-SCREEN_HEIGHT :: 400
+RENDER_WIDTH :: 150
+RENDER_HEIGHT :: 100
+SCALE :: 3.6
 
 // returns the upper-left corner of the XZ-screen plane
 // w stores aspect ratio
@@ -61,22 +64,24 @@ get_screen_plane :: proc(ar: f32, fov_deg: f32) -> rl.Vector4 {
 	return rl.Vector4{-HALF_SCREEN_WIDTH, adjacent_leg, (1 / ar) / 2, ar}
 }
 
-// returns distance if ray intersects sphere and -1 otherwise
-ray_intersects_sphere :: proc(sphere: rl.Vector4, ray: Ray) -> f32 {
+// returns normal as xyz and distance as w if ray intersects sphere and {0,0,0,-1} otherwise
+ray_intersects_sphere :: proc(sphere: rl.Vector4, ray: Ray) -> rl.Vector4 {
 	k := ray.origin - sphere.xyz
 	A: f32 = 1.0
 	B: f32 = l.dot(2 * ray.dir, k)
 	C: f32 = m.pow(l.length(k), 2) - m.pow(sphere.w, 2)
 
 	distance: f32 = -1
+	normal: rl.Vector3
 	if D := m.pow(B, 2) - 4 * A * C; D >= 0 {
 		distance = (-B + m.sqrt(D)) / 2
+		normal = l.normalize((ray.origin + ray.dir * distance) - sphere.xyz)
 	}
-	return distance
+	return rl.Vector4{normal.x, normal.y, normal.z, distance}
 }
 
-draw_cast_rays :: proc(screen_plane: rl.Vector4, width, height: int) {
-	sphere := rl.Vector4{0, 2, 0, 1} // w means radius
+draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, height: int) {
+	sphere := rl.Vector4{f32(1 * m.sin(rl.GetTime())), 2, 0, 1} // w means radius
 
 	// "real-world" steps
 	step_x := 1.0 / f32(width)
@@ -94,21 +99,30 @@ draw_cast_rays :: proc(screen_plane: rl.Vector4, width, height: int) {
 					},
 				),
 			}
-			if v := ray_intersects_sphere(sphere, ray); v > 0 {
-				rl.DrawPixel(i32(sx), i32(sy), rl.LIME)
+			if v := ray_intersects_sphere(sphere, ray); v.w > 0 {
+				pixels[sy * width + sx] = rl.Color {
+					u8(255 * (v.x + 1) / 2),
+					u8(255 * (v.y + 1) / 2),
+					u8(255 * (v.z + 1) / 2),
+					255,
+				}
 			}
 		}
 	}
 }
 
 draw :: proc() {
-	sp := get_screen_plane(f32(SCREEN_WIDTH) / f32(SCREEN_HEIGHT), 90)
-	_ = sp
+	sp := get_screen_plane(f32(RENDER_WIDTH) / f32(RENDER_HEIGHT), 90)
+	mem.zero_slice(g.screen_data[:])
+	draw_cast_rays(g.screen_data[:], sp, RENDER_WIDTH, RENDER_HEIGHT)
+	screen_tex := rl.LoadTextureFromImage(g.screen_img)
+
 	rl.BeginDrawing()
 	rl.ClearBackground(rl.BLACK)
-	rl.DrawRectangle(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, rl.DARKGRAY)
-	draw_cast_rays(sp, SCREEN_WIDTH, SCREEN_HEIGHT)
+	rl.DrawRectangle(0, 0, RENDER_WIDTH * SCALE, RENDER_HEIGHT * SCALE, rl.GRAY)
+	rl.DrawTextureEx(screen_tex, 0, 0, SCALE, rl.WHITE)
 	rl.EndDrawing()
+	rl.UnloadTexture(screen_tex)
 }
 
 @(export)
@@ -124,7 +138,7 @@ game_update :: proc() {
 game_init_window :: proc() {
 	rl.SetConfigFlags({.WINDOW_RESIZABLE, .VSYNC_HINT})
 	rl.InitWindow(200, 200, "caster")
-	rl.SetTargetFPS(5)
+	rl.SetTargetFPS(20)
 	rl.SetExitKey(nil)
 }
 
@@ -133,8 +147,15 @@ game_init :: proc() {
 	g = new(Game_Memory)
 
 	g^ = Game_Memory {
-		fov = 90,
 		run = true,
+	}
+	g.screen_data = make([dynamic]rl.Color, RENDER_WIDTH * RENDER_HEIGHT)
+	g.screen_img = rl.Image {
+		data    = raw_data(g.screen_data),
+		width   = RENDER_WIDTH,
+		height  = RENDER_HEIGHT,
+		mipmaps = 1,
+		format  = .UNCOMPRESSED_R8G8B8A8,
 	}
 
 	game_hot_reloaded(g)
@@ -154,6 +175,7 @@ game_should_run :: proc() -> bool {
 
 @(export)
 game_shutdown :: proc() {
+	delete(g.screen_data)
 	free(g)
 }
 
