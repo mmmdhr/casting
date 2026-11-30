@@ -49,7 +49,7 @@ Sphere :: struct {
 }
 
 Scene :: struct {
-	spheres: [2]Sphere,
+	spheres: [3]Sphere,
 	lights:  [2]rl.Vector4,
 }
 
@@ -66,8 +66,8 @@ RENDER_HEIGHT :: 400
 SCALE :: 1
 
 scene: Scene = {
-	spheres = {{{1, 3, 0, 1}, rl.RED}, {{-1.4, 3.5, 0, 1}, rl.BLUE}},
-	lights  = {{-5, 5, 20, 700}, {5, 0, 3, 30}},
+	spheres = {{{0, 2.5, 0, 1}, rl.RED}, {{0, 0, 0, 1}, rl.BLUE}, {{0, 5, 0, 1}, rl.YELLOW}},
+	lights  = {{3, -1, 0.01, 2}, {3, -1, 10, 50}},
 }
 // returns the upper-left corner of the XZ-screen plane
 // w stores aspect ratio
@@ -80,29 +80,34 @@ get_screen_plane :: proc(ar: f32, fov_deg: f32) -> rl.Vector4 {
 
 
 shade_pixel :: proc(ray: Ray, intersection: rl.Vector4, base_color: rl.Color) -> rl.Color {
-	AMBIENT_LIGHT_INTENSITY :: 0.25
-
+	AMBIENT_LIGHT_INTENSITY :: 0.1
 	// Ambient shading
 	luminosity: f32 = AMBIENT_LIGHT_INTENSITY
 	for light in scene.lights {
-		to_light_vec := (ray.origin + ray.dir * intersection.w) + light.xyz
-		to_cam_vec := (ray.origin + ray.dir * intersection.w)
+		to_light_vec := light.xyz - (ray.origin + ray.dir * intersection.w)
+		to_cam_vec := (ray.origin - ray.dir * intersection.w)
 		middle_vec_n := l.normalize(to_light_vec + to_cam_vec)
+		distance := 1 / m.pow(l.length(to_light_vec), 2)
 		// Lambertian
-		impact := 0.7 * m.max(0, l.dot(intersection.xyz, l.normalize(to_light_vec)))
+		luminosity +=
+			light.w * distance * m.max(0, l.dot(intersection.xyz, l.normalize(to_light_vec)))
 		// Phong-Blinn
-		impact += m.pow(m.max(0, l.dot(intersection.xyz, middle_vec_n)), 200)
-
-		distance_impact := 1 / (m.pow(l.length(to_light_vec), 2))
-		luminosity += impact * light.w * distance_impact
+		luminosity +=
+			m.min(light.w, 10) * 0.3 * m.pow(m.max(0, l.dot(intersection.xyz, middle_vec_n)), 100)
 	}
-
 	return {
 		u8(m.min(255, luminosity * f32(base_color.r))),
 		u8(m.min(255, luminosity * f32(base_color.g))),
 		u8(m.min(255, luminosity * f32(base_color.b))),
 		255,
 	}
+
+	// return {
+	// 	u8(m.min(255, f32(base_color.r))),
+	// 	u8(m.min(255, f32(base_color.g))),
+	// 	u8(m.min(255, f32(base_color.b))),
+	// 	255,
+	// }
 }
 
 // returns normal as xyz and distance as w if ray intersects sphere and {0,0,0,-1} otherwise
@@ -115,7 +120,7 @@ ray_intersects_sphere :: proc(sphere: rl.Vector4, ray: Ray) -> rl.Vector4 {
 	distance: f32 = -1
 	normal: rl.Vector3
 	if D := m.pow(B, 2) - 4 * A * C; D >= 0 {
-		distance = (-B + m.sqrt(D)) / 2
+		distance = (-B - m.sqrt(D)) / 2
 		normal = l.normalize((ray.origin + ray.dir * distance) - sphere.xyz)
 	}
 	return rl.Vector4{normal.x, normal.y, normal.z, distance}
@@ -139,7 +144,7 @@ draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, heig
 		for sx in 0 ..< width {
 			wx, wz := sx, sy
 			ray := Ray {
-				origin = {0, 0, 0},
+				origin = {3, -4, 0},
 				dir    = l.normalize(
 					rl.Vector3 {
 						screen_plane.x + step_x * (f32(wx) - 0.5),
@@ -148,36 +153,46 @@ draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, heig
 					},
 				),
 			}
+			ray.dir *= l.matrix3_rotate(f32(m.to_radians(-25.0)), rl.Vector3{0, 0, 1})
 			// consider object ordering
-			closest_intersection: rl.Vector4 = {0, 0, 0, -1}
+			closest_surface: rl.Vector4 = {0, 0, 0, -1}
 			closest_color := rl.Color{0, 0, 0, 0}
 			// intersects floor
 			if i := ray_intersects_floor(ray); i.w > 0 {
-				if closest_intersection.w == -1 || i.w < closest_intersection.w {
-					closest_color = rl.DARKGRAY
-					closest_intersection = i
+				if closest_surface.w == -1 || i.w <= closest_surface.w {
+					closest_surface = i
+					floor_tile_color := rl.DARKGRAY
+					floor_intersection := ray.origin + ray.dir * closest_surface.w
+					if (uint(m.floor(floor_intersection.x)) ~
+							   uint(m.floor(floor_intersection.y))) &
+						   1 ==
+					   0 {
+						floor_tile_color = rl.WHITE
+					}
+					closest_color = floor_tile_color
 				}
 			}
 
 			for sphere, ix in scene.spheres {
 				if i := ray_intersects_sphere(sphere, ray); i.w > 0 {
-					if closest_intersection.w == -1 || i.w < closest_intersection.w {
+					if closest_surface.w == -1 || i.w <= closest_surface.w {
 						closest_color = scene.spheres[ix].color
-						closest_intersection = i
+						closest_surface = i
 					}
 				}
 			}
-			if closest_intersection.w == -1 {continue}
-			pixels[sy * width + sx] = shade_pixel(ray, closest_intersection, closest_color)
+			if closest_surface.w == -1 {continue}
+			pixels[sy * width + sx] = shade_pixel(ray, closest_surface, closest_color)
 		}
 	}
 }
 
+// TODO: Shadows
 // TODO: Reflective surfaces
 // TODO: Triangle intersections
 
 draw :: proc() {
-	sp := get_screen_plane(f32(RENDER_WIDTH) / f32(RENDER_HEIGHT), 80)
+	sp := get_screen_plane(f32(RENDER_WIDTH) / f32(RENDER_HEIGHT), 60)
 	mem.zero_slice(g.screen_data[:])
 	draw_cast_rays(g.screen_data[:], sp, RENDER_WIDTH, RENDER_HEIGHT)
 	screen_tex := rl.LoadTextureFromImage(g.screen_img)
@@ -195,7 +210,7 @@ draw :: proc() {
 		i32(rect_start.y),
 		RENDER_WIDTH * SCALE,
 		RENDER_HEIGHT * SCALE,
-		rl.GRAY,
+		rl.BLACK,
 	)
 	rl.DrawTextureEx(screen_tex, rect_start, 0, SCALE, rl.WHITE)
 	rl.EndDrawing()
@@ -216,7 +231,7 @@ game_init_window :: proc() {
 	rl.SetTraceLogLevel(.WARNING)
 	rl.SetConfigFlags({.WINDOW_RESIZABLE, .VSYNC_HINT})
 	rl.InitWindow(200, 200, "caster")
-	rl.SetTargetFPS(10)
+	rl.SetTargetFPS(20)
 	rl.SetExitKey(nil)
 }
 
