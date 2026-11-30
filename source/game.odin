@@ -34,9 +34,7 @@ import l "core:math/linalg"
 import rl "vendor:raylib"
 
 Game_Memory :: struct {
-	run:         bool,
-	screen_data: [dynamic]rl.Color,
-	screen_img:  rl.Image,
+	run: bool,
 }
 
 Ray :: struct {
@@ -55,18 +53,33 @@ Scene :: struct {
 
 g: ^Game_Memory
 
+g_screen_tex: rl.Texture2D
+g_screen_data := [RENDER_WIDTH * RENDER_HEIGHT]rl.Color{}
+g_screen_img := rl.Image {
+	data    = &g_screen_data,
+	width   = RENDER_WIDTH,
+	height  = RENDER_HEIGHT,
+	mipmaps = 1,
+	format  = .UNCOMPRESSED_R8G8B8A8,
+}
+
+
 update :: proc() {
 	if rl.IsKeyPressed(.ESCAPE) {
 		g.run = false
 	}
 }
 
-RENDER_WIDTH :: 200
-RENDER_HEIGHT :: 200
-SCALE :: 2
+RENDER_WIDTH :: 400
+RENDER_HEIGHT :: 400
+SCALE :: 1
 
 scene: Scene = {
-	spheres = {{{0, 2.5, 0, 1}, rl.RED}, {{0, 0, 0, 1}, rl.BLUE}, {{0, 5, 0, 1}, rl.YELLOW}},
+	spheres = {
+		{{0, 2.5, 0, 1}, rl.RED},
+		{{0, 0, 0, 1}, rl.Color{1, 1, 1, 255}},
+		{{0, 5, 0, 1}, rl.YELLOW},
+	},
 	lights  = {{2, -3, 1, 2}},
 }
 // returns the upper-left corner of the XZ-screen plane
@@ -78,6 +91,11 @@ get_screen_plane :: proc(ar: f32, fov_deg: f32) -> rl.Vector4 {
 	return rl.Vector4{-HALF_SCREEN_WIDTH, adjacent_leg, (1 / ar) / 2, ar}
 }
 
+fog :: proc(x: f32, color: rl.Color) -> rl.Color {
+	DRAW_DISTANCE :: 60
+	DECAY_RATE :: 0.02
+	return rl.Color(([4]f32)(color) * m.clamp(-DECAY_RATE * (x - DRAW_DISTANCE), 0, 1))
+}
 
 shade_pixel :: proc(ray: Ray, intersection: rl.Vector4, base_color: rl.Color) -> rl.Color {
 	AMBIENT_LIGHT_INTENSITY :: 0.2
@@ -172,7 +190,6 @@ draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, heig
 			// consider object ordering
 			surface: rl.Vector4 = {0, 0, 0, -1}
 			color := rl.Color{0, 0, 0, 0}
-			// intersects floor
 			if i := ray_intersects_floor(ray); i.w > 0 {
 				if surface.w == -1 || i.w <= surface.w {
 					surface = i
@@ -197,7 +214,7 @@ draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, heig
 				}
 			}
 			if surface.w == -1 {continue}
-			pixels[sy * width + sx] = shade_pixel(ray, surface, color)
+			pixels[sy * width + sx] = fog(surface.w, shade_pixel(ray, surface, color))
 		}
 	}
 }
@@ -206,10 +223,6 @@ draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, heig
 // TODO: Triangle intersections
 
 draw :: proc() {
-	sp := get_screen_plane(f32(RENDER_WIDTH) / f32(RENDER_HEIGHT), 60)
-	mem.zero_slice(g.screen_data[:])
-	draw_cast_rays(g.screen_data[:], sp, RENDER_WIDTH, RENDER_HEIGHT)
-	screen_tex := rl.LoadTextureFromImage(g.screen_img)
 	wsz := [2]i32{rl.GetRenderWidth(), rl.GetRenderHeight()}
 	// x/y start of centered render rect sized by SCALE
 	rect_start := rl.Vector2 {
@@ -226,9 +239,8 @@ draw :: proc() {
 		RENDER_HEIGHT * SCALE,
 		rl.BLACK,
 	)
-	rl.DrawTextureEx(screen_tex, rect_start, 0, SCALE, rl.WHITE)
+	rl.DrawTextureEx(g_screen_tex, rect_start, 0, SCALE, rl.WHITE)
 	rl.EndDrawing()
-	rl.UnloadTexture(screen_tex)
 }
 
 @(export)
@@ -245,7 +257,7 @@ game_init_window :: proc() {
 	rl.SetTraceLogLevel(.WARNING)
 	rl.SetConfigFlags({.WINDOW_RESIZABLE, .VSYNC_HINT})
 	rl.InitWindow(200, 200, "caster")
-	rl.SetTargetFPS(30)
+	rl.SetTargetFPS(0)
 	rl.SetExitKey(nil)
 }
 
@@ -256,15 +268,6 @@ game_init :: proc() {
 	g^ = Game_Memory {
 		run = true,
 	}
-	g.screen_data = make([dynamic]rl.Color, RENDER_WIDTH * RENDER_HEIGHT)
-	g.screen_img = rl.Image {
-		data    = raw_data(g.screen_data),
-		width   = RENDER_WIDTH,
-		height  = RENDER_HEIGHT,
-		mipmaps = 1,
-		format  = .UNCOMPRESSED_R8G8B8A8,
-	}
-
 	game_hot_reloaded(g)
 }
 
@@ -282,7 +285,7 @@ game_should_run :: proc() -> bool {
 
 @(export)
 game_shutdown :: proc() {
-	delete(g.screen_data)
+	rl.UnloadTexture(g_screen_tex)
 	free(g)
 }
 
@@ -302,8 +305,12 @@ game_memory_size :: proc() -> int {
 }
 
 @(export)
-game_hot_reloaded :: proc(mem: rawptr) {
-	g = (^Game_Memory)(mem)
+game_hot_reloaded :: proc(old: rawptr) {
+	g = (^Game_Memory)(old)
+	sp := get_screen_plane(f32(RENDER_WIDTH) / f32(RENDER_HEIGHT), 60)
+	mem.zero_slice(g_screen_data[:])
+	draw_cast_rays(g_screen_data[:], sp, RENDER_WIDTH, RENDER_HEIGHT)
+	g_screen_tex = rl.LoadTextureFromImage(g_screen_img)
 	// Here you can also set your own global variables. A good idea is to make
 	// your global variables into pointers that point to something inside `g`.
 }
