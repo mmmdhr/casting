@@ -67,7 +67,7 @@ SCALE :: 1
 
 scene: Scene = {
 	spheres = {{{1, 3, 0, 1}, rl.RED}, {{-1.4, 3.5, 0, 1}, rl.BLUE}},
-	lights  = {{-2, 1, 2, 0.8}, {10, 1, 10, 0.5}},
+	lights  = {{-5, 5, 20, 700}, {5, 0, 3, 30}},
 }
 // returns the upper-left corner of the XZ-screen plane
 // w stores aspect ratio
@@ -76,6 +76,33 @@ get_screen_plane :: proc(ar: f32, fov_deg: f32) -> rl.Vector4 {
 	theta := fov_deg / 2
 	adjacent_leg := HALF_SCREEN_WIDTH / m.tan(m.to_radians(theta))
 	return rl.Vector4{-HALF_SCREEN_WIDTH, adjacent_leg, (1 / ar) / 2, ar}
+}
+
+
+shade_pixel :: proc(ray: Ray, intersection: rl.Vector4, base_color: rl.Color) -> rl.Color {
+	AMBIENT_LIGHT_INTENSITY :: 0.25
+
+	// Ambient shading
+	luminosity: f32 = AMBIENT_LIGHT_INTENSITY
+	for light in scene.lights {
+		to_light_vec := (ray.origin + ray.dir * intersection.w) + light.xyz
+		to_cam_vec := (ray.origin + ray.dir * intersection.w)
+		middle_vec_n := l.normalize(to_light_vec + to_cam_vec)
+		// Lambertian
+		impact := 0.7 * m.max(0, l.dot(intersection.xyz, l.normalize(to_light_vec)))
+		// Phong-Blinn
+		impact += m.pow(m.max(0, l.dot(intersection.xyz, middle_vec_n)), 200)
+
+		distance_impact := 1 / (m.pow(l.length(to_light_vec), 2))
+		luminosity += impact * light.w * distance_impact
+	}
+
+	return {
+		u8(m.min(255, luminosity * f32(base_color.r))),
+		u8(m.min(255, luminosity * f32(base_color.g))),
+		u8(m.min(255, luminosity * f32(base_color.b))),
+		255,
+	}
 }
 
 // returns normal as xyz and distance as w if ray intersects sphere and {0,0,0,-1} otherwise
@@ -94,29 +121,14 @@ ray_intersects_sphere :: proc(sphere: rl.Vector4, ray: Ray) -> rl.Vector4 {
 	return rl.Vector4{normal.x, normal.y, normal.z, distance}
 }
 
-shade_pixel :: proc(ray: Ray, intersection: rl.Vector4, base_color: rl.Color) -> rl.Color {
-	AMBIENT_LIGHT_INTENSITY :: 0.25
-
-	// Ambient shading
-	luminosity: f32 = AMBIENT_LIGHT_INTENSITY
-	for light in scene.lights {
-		to_light_vec := l.normalize((ray.origin + ray.dir * intersection.w) + light.xyz)
-		to_cam_vec := l.normalize((ray.origin + ray.dir * intersection.w))
-		middle_vector := l.normalize(to_light_vec + to_cam_vec)
-		// Lambertian
-		impact := 0.7 * m.max(0, l.dot(intersection.xyz, to_light_vec))
-		// Phong-Blinn
-		impact += m.pow(m.max(0, l.dot(intersection.xyz, middle_vector)), 100)
-
-		luminosity += impact * light.w
+ray_intersects_floor :: proc(ray: Ray) -> rl.Vector4 {
+	FLOOR_POS :: rl.Vector3{0, 0, -1}
+	distance: f32 = -1
+	normal := rl.Vector3{0, 0, 1}
+	if t := -l.dot(normal, ray.origin - FLOOR_POS) / l.dot(normal, ray.dir); t > 0 {
+		distance = t
 	}
-
-	return {
-		u8(m.min(255, luminosity * f32(base_color.r))),
-		u8(m.min(255, luminosity * f32(base_color.g))),
-		u8(m.min(255, luminosity * f32(base_color.b))),
-		255,
-	}
+	return rl.Vector4{normal.x, normal.y, normal.z, distance}
 }
 
 draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, height: int) {
@@ -138,27 +150,31 @@ draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, heig
 			}
 			// consider object ordering
 			closest_intersection: rl.Vector4 = {0, 0, 0, -1}
-			closest_sphere_index := -1
+			closest_color := rl.Color{0, 0, 0, 0}
+			// intersects floor
+			if i := ray_intersects_floor(ray); i.w > 0 {
+				if closest_intersection.w == -1 || i.w < closest_intersection.w {
+					closest_color = rl.DARKGRAY
+					closest_intersection = i
+				}
+			}
+
 			for sphere, ix in scene.spheres {
 				if i := ray_intersects_sphere(sphere, ray); i.w > 0 {
 					if closest_intersection.w == -1 || i.w < closest_intersection.w {
-						closest_sphere_index = ix
+						closest_color = scene.spheres[ix].color
 						closest_intersection = i
 					}
 				}
 			}
 			if closest_intersection.w == -1 {continue}
-			pixels[sy * width + sx] = shade_pixel(
-				ray,
-				closest_intersection,
-				scene.spheres[closest_sphere_index].color,
-			)
+			pixels[sy * width + sx] = shade_pixel(ray, closest_intersection, closest_color)
 		}
 	}
 }
 
-// TODO: Triangle intersections
 // TODO: Reflective surfaces
+// TODO: Triangle intersections
 
 draw :: proc() {
 	sp := get_screen_plane(f32(RENDER_WIDTH) / f32(RENDER_HEIGHT), 80)
