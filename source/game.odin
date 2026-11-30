@@ -50,7 +50,7 @@ Sphere :: struct {
 
 Scene :: struct {
 	spheres: [3]Sphere,
-	lights:  [2]rl.Vector4,
+	lights:  [1]rl.Vector4,
 }
 
 g: ^Game_Memory
@@ -61,13 +61,13 @@ update :: proc() {
 	}
 }
 
-RENDER_WIDTH :: 400
-RENDER_HEIGHT :: 400
-SCALE :: 1
+RENDER_WIDTH :: 200
+RENDER_HEIGHT :: 200
+SCALE :: 2
 
 scene: Scene = {
 	spheres = {{{0, 2.5, 0, 1}, rl.RED}, {{0, 0, 0, 1}, rl.BLUE}, {{0, 5, 0, 1}, rl.YELLOW}},
-	lights  = {{3, -1, 0.01, 2}, {3, -1, 10, 50}},
+	lights  = {{2, -3, 1, 2}},
 }
 // returns the upper-left corner of the XZ-screen plane
 // w stores aspect ratio
@@ -80,20 +80,35 @@ get_screen_plane :: proc(ar: f32, fov_deg: f32) -> rl.Vector4 {
 
 
 shade_pixel :: proc(ray: Ray, intersection: rl.Vector4, base_color: rl.Color) -> rl.Color {
-	AMBIENT_LIGHT_INTENSITY :: 0.1
+	AMBIENT_LIGHT_INTENSITY :: 0.2
 	// Ambient shading
 	luminosity: f32 = AMBIENT_LIGHT_INTENSITY
 	for light in scene.lights {
-		to_light_vec := light.xyz - (ray.origin + ray.dir * intersection.w)
-		to_cam_vec := (ray.origin - ray.dir * intersection.w)
-		middle_vec_n := l.normalize(to_light_vec + to_cam_vec)
+		col_vec := (ray.origin + ray.dir * intersection.w)
+		// to_cam_vec := (ray.origin - ray.dir * intersection.w)
+		to_light_vec := light.xyz - col_vec
+		middle_vec_n := l.normalize(l.normalize(to_light_vec) + l.normalize(col_vec))
 		distance := 1 / m.pow(l.length(to_light_vec), 2)
-		// Lambertian
-		luminosity +=
+		intensity :=
 			light.w * distance * m.max(0, l.dot(intersection.xyz, l.normalize(to_light_vec)))
+		// Lambertian
 		// Phong-Blinn
-		luminosity +=
-			m.min(light.w, 10) * 0.3 * m.pow(m.max(0, l.dot(intersection.xyz, middle_vec_n)), 100)
+		intensity +=
+			m.min(light.w, 30) * 0.05 * m.pow(m.max(0, l.dot(intersection.xyz, middle_vec_n)), 200)
+		for sphere in scene.spheres {
+			if i := ray_intersects_sphere(
+				sphere,
+				Ray {
+					origin = 0.01 * l.normalize(to_light_vec) + col_vec,
+					dir = l.normalize(to_light_vec),
+				},
+			); i.w > 0 && i.w < l.length(to_light_vec) {
+				intensity = 0
+				break
+			}
+		}
+		luminosity += 3 * intensity
+
 	}
 	return {
 		u8(m.min(255, luminosity * f32(base_color.r))),
@@ -155,39 +170,38 @@ draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, heig
 			}
 			ray.dir *= l.matrix3_rotate(f32(m.to_radians(-25.0)), rl.Vector3{0, 0, 1})
 			// consider object ordering
-			closest_surface: rl.Vector4 = {0, 0, 0, -1}
-			closest_color := rl.Color{0, 0, 0, 0}
+			surface: rl.Vector4 = {0, 0, 0, -1}
+			color := rl.Color{0, 0, 0, 0}
 			// intersects floor
 			if i := ray_intersects_floor(ray); i.w > 0 {
-				if closest_surface.w == -1 || i.w <= closest_surface.w {
-					closest_surface = i
+				if surface.w == -1 || i.w <= surface.w {
+					surface = i
 					floor_tile_color := rl.DARKGRAY
-					floor_intersection := ray.origin + ray.dir * closest_surface.w
+					floor_intersection := ray.origin + ray.dir * surface.w
 					if (uint(m.floor(floor_intersection.x)) ~
 							   uint(m.floor(floor_intersection.y))) &
-						   1 ==
+						   2 ==
 					   0 {
 						floor_tile_color = rl.WHITE
 					}
-					closest_color = floor_tile_color
+					color = floor_tile_color
 				}
 			}
 
 			for sphere, ix in scene.spheres {
 				if i := ray_intersects_sphere(sphere, ray); i.w > 0 {
-					if closest_surface.w == -1 || i.w <= closest_surface.w {
-						closest_color = scene.spheres[ix].color
-						closest_surface = i
+					if surface.w == -1 || i.w <= surface.w {
+						color = scene.spheres[ix].color
+						surface = i
 					}
 				}
 			}
-			if closest_surface.w == -1 {continue}
-			pixels[sy * width + sx] = shade_pixel(ray, closest_surface, closest_color)
+			if surface.w == -1 {continue}
+			pixels[sy * width + sx] = shade_pixel(ray, surface, color)
 		}
 	}
 }
 
-// TODO: Shadows
 // TODO: Reflective surfaces
 // TODO: Triangle intersections
 
@@ -231,7 +245,7 @@ game_init_window :: proc() {
 	rl.SetTraceLogLevel(.WARNING)
 	rl.SetConfigFlags({.WINDOW_RESIZABLE, .VSYNC_HINT})
 	rl.InitWindow(200, 200, "caster")
-	rl.SetTargetFPS(20)
+	rl.SetTargetFPS(30)
 	rl.SetExitKey(nil)
 }
 
