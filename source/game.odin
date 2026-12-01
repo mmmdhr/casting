@@ -41,14 +41,15 @@ Ray :: struct {
 	origin, dir: rl.Vector3,
 }
 
-Sphere :: struct {
-	using _: rl.Vector4,
-	color:   rl.Color,
+Material :: struct {
+	albedo, ambient: rl.Color,
+	phong_exp:       f32,
 }
 
-Scene :: struct {
-	spheres: [3]Sphere,
-	lights:  [1]rl.Vector4,
+
+Sphere :: struct {
+	using _: rl.Vector4,
+	mat:     Material,
 }
 
 g: ^Game_Memory
@@ -74,14 +75,14 @@ RENDER_WIDTH :: 400
 RENDER_HEIGHT :: 400
 SCALE :: 1
 
-scene: Scene = {
-	spheres = {
-		{{0, 2.5, 0, 1}, rl.RED},
-		{{0, 0, 0, 1}, rl.Color{1, 1, 1, 255}},
-		{{0, 5, 0, 1}, rl.YELLOW},
-	},
-	lights  = {{2, -3, 1, 2}},
+spheres := [?]Sphere {
+	{{0, 2.5, 0, 1}, {rl.BLUE, rl.BLUE, 10}},
+	{{0, 0, 0, 1}, {rl.RED, rl.RED, 10}},
+	{{0, 5, 0, 1}, {rl.RED, rl.RED, 100}},
 }
+
+lights := [?]rl.Vector4{{2.0, -1, 0.1, 1}, {1.5, -5, 3, 7}}
+
 // returns the upper-left corner of the XZ-screen plane
 // w stores aspect ratio
 get_screen_plane :: proc(ar: f32, fov_deg: f32) -> rl.Vector4 {
@@ -97,23 +98,19 @@ fog :: proc(x: f32, color: rl.Color) -> rl.Color {
 	return rl.Color(([4]f32)(color) * m.clamp(-DECAY_RATE * (x - DRAW_DISTANCE), 0, 1))
 }
 
-shade_pixel :: proc(ray: Ray, intersection: rl.Vector4, base_color: rl.Color) -> rl.Color {
-	AMBIENT_LIGHT_INTENSITY :: 0.2
+// TODO: write a polymorphic ray-trace function with ok-based check contract
+
+shade_pixel :: proc(ray: Ray, intersection: rl.Vector4, mat: Material) -> rl.Color {
+	AMBIENT_LIGHT_INTENSITY :: 0.1
 	// Ambient shading
-	luminosity: f32 = AMBIENT_LIGHT_INTENSITY
-	for light in scene.lights {
+	diffuse, specular: f32
+	diffuse += AMBIENT_LIGHT_INTENSITY
+	for light in lights {
 		col_vec := (ray.origin + ray.dir * intersection.w)
-		// to_cam_vec := (ray.origin - ray.dir * intersection.w)
+		to_cam_vec := (ray.origin - ray.dir * intersection.w)
 		to_light_vec := light.xyz - col_vec
-		middle_vec_n := l.normalize(l.normalize(to_light_vec) + l.normalize(col_vec))
-		distance := 1 / m.pow(l.length(to_light_vec), 2)
-		intensity :=
-			light.w * distance * m.max(0, l.dot(intersection.xyz, l.normalize(to_light_vec)))
-		// Lambertian
-		// Phong-Blinn
-		intensity +=
-			m.min(light.w, 30) * 0.05 * m.pow(m.max(0, l.dot(intersection.xyz, middle_vec_n)), 200)
-		for sphere in scene.spheres {
+		in_shadow := false
+		for sphere in spheres {
 			if i := ray_intersects_sphere(
 				sphere,
 				Ray {
@@ -121,26 +118,28 @@ shade_pixel :: proc(ray: Ray, intersection: rl.Vector4, base_color: rl.Color) ->
 					dir = l.normalize(to_light_vec),
 				},
 			); i.w > 0 && i.w < l.length(to_light_vec) {
-				intensity = 0
-				break
+				in_shadow = true
 			}
 		}
-		luminosity += 3 * intensity
+		middle_vec_n := l.normalize(l.normalize(to_light_vec) + l.normalize(to_cam_vec))
+		if !in_shadow {
+			distance := 1 / (m.pow(l.length(to_light_vec), 2) + 2)
+			diffuse +=
+				light.w * distance * m.max(0, l.dot(intersection.xyz, l.normalize(to_light_vec)))
+		}
+		specular +=
+			m.min(light.w, 30) *
+			0.1 *
+			m.pow(m.max(0, l.dot(intersection.xyz, middle_vec_n)), mat.phong_exp)
 
 	}
 	return {
-		u8(m.min(255, luminosity * f32(base_color.r))),
-		u8(m.min(255, luminosity * f32(base_color.g))),
-		u8(m.min(255, luminosity * f32(base_color.b))),
+		u8(m.min(255, diffuse * f32(mat.albedo.r) + specular * f32(mat.ambient.r))),
+		u8(m.min(255, diffuse * f32(mat.albedo.g) + specular * f32(mat.ambient.g))),
+		u8(m.min(255, diffuse * f32(mat.albedo.b) + specular * f32(mat.ambient.b))),
 		255,
 	}
 
-	// return {
-	// 	u8(m.min(255, f32(base_color.r))),
-	// 	u8(m.min(255, f32(base_color.g))),
-	// 	u8(m.min(255, f32(base_color.b))),
-	// 	255,
-	// }
 }
 
 // returns normal as xyz and distance as w if ray intersects sphere and {0,0,0,-1} otherwise
@@ -189,11 +188,11 @@ draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, heig
 			ray.dir *= l.matrix3_rotate(f32(m.to_radians(-25.0)), rl.Vector3{0, 0, 1})
 			// consider object ordering
 			surface: rl.Vector4 = {0, 0, 0, -1}
-			color := rl.Color{0, 0, 0, 0}
+			mat: Material = {}
 			if i := ray_intersects_floor(ray); i.w > 0 {
 				if surface.w == -1 || i.w <= surface.w {
 					surface = i
-					floor_tile_color := rl.DARKGRAY
+					floor_tile_color := rl.BLACK
 					floor_intersection := ray.origin + ray.dir * surface.w
 					if (uint(m.floor(floor_intersection.x)) ~
 							   uint(m.floor(floor_intersection.y))) &
@@ -201,20 +200,20 @@ draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, heig
 					   0 {
 						floor_tile_color = rl.WHITE
 					}
-					color = floor_tile_color
+					mat = {floor_tile_color, rl.WHITE, 10000}
 				}
 			}
 
-			for sphere, ix in scene.spheres {
+			for sphere, ix in spheres {
 				if i := ray_intersects_sphere(sphere, ray); i.w > 0 {
 					if surface.w == -1 || i.w <= surface.w {
-						color = scene.spheres[ix].color
+						mat = spheres[ix].mat
 						surface = i
 					}
 				}
 			}
 			if surface.w == -1 {continue}
-			pixels[sy * width + sx] = fog(surface.w, shade_pixel(ray, surface, color))
+			pixels[sy * width + sx] = fog(surface.w, shade_pixel(ray, surface, mat))
 		}
 	}
 }
