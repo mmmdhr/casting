@@ -46,6 +46,7 @@ Material :: struct {
 	phong_exp:       f32,
 }
 
+SkeletonObject :: {}
 
 Sphere :: struct {
 	using _: rl.Vector4,
@@ -71,17 +72,16 @@ update :: proc() {
 	}
 }
 
-RENDER_WIDTH :: 400
-RENDER_HEIGHT :: 400
-SCALE :: 1
+RENDER_WIDTH :: 200
+RENDER_HEIGHT :: 200
 
 spheres := [?]Sphere {
-	{{0, 2.5, 0, 1}, {rl.BLUE, rl.BLUE, 10}},
-	{{0, 0, 0, 1}, {rl.RED, rl.RED, 10}},
-	{{0, 5, 0, 1}, {rl.RED, rl.RED, 100}},
+	{{0, 0, 0, 1}, {rl.WHITE, rl.WHITE, 100}},
+	{{0, 2.5, 0, 1}, {rl.BLUE, rl.WHITE, 100}},
+	{{0, 5, 0, 1}, {rl.RED, rl.WHITE, 100}},
 }
 
-lights := [?]rl.Vector4{{2.0, -1, 0.1, 1}, {1.5, -5, 3, 7}}
+lights := [?]rl.Vector4{{2.0, -1, 150000, 10000000000}}
 
 // returns the upper-left corner of the XZ-screen plane
 // w stores aspect ratio
@@ -92,16 +92,22 @@ get_screen_plane :: proc(ar: f32, fov_deg: f32) -> rl.Vector4 {
 	return rl.Vector4{-HALF_SCREEN_WIDTH, adjacent_leg, (1 / ar) / 2, ar}
 }
 
-fog :: proc(x: f32, color: rl.Color) -> rl.Color {
-	DRAW_DISTANCE :: 60
-	DECAY_RATE :: 0.02
-	return rl.Color(([4]f32)(color) * m.clamp(-DECAY_RATE * (x - DRAW_DISTANCE), 0, 1))
+fog :: proc(x: f32, color, fog_color: rl.Color) -> (res: rl.Color) {
+	DENSITY :: 0.2
+	f := m.pow(m.E, -m.pow((x * DENSITY), 2))
+	res.r = u8(m.lerp(f32(fog_color.r), f32(color.r), f))
+	res.g = u8(m.lerp(f32(fog_color.g), f32(color.g), f))
+	res.b = u8(m.lerp(f32(fog_color.b), f32(color.b), f))
+	res.a = 255
+	return
 }
 
 // TODO: write a polymorphic ray-trace function with ok-based check contract
+// TODO: reflective surfaces
+// TODO: textures on spheres
 
 shade_pixel :: proc(ray: Ray, intersection: rl.Vector4, mat: Material) -> rl.Color {
-	AMBIENT_LIGHT_INTENSITY :: 0.1
+	AMBIENT_LIGHT_INTENSITY :: 0.3
 	// Ambient shading
 	diffuse, specular: f32
 	diffuse += AMBIENT_LIGHT_INTENSITY
@@ -114,7 +120,7 @@ shade_pixel :: proc(ray: Ray, intersection: rl.Vector4, mat: Material) -> rl.Col
 			if i := ray_intersects_sphere(
 				sphere,
 				Ray {
-					origin = 0.01 * l.normalize(to_light_vec) + col_vec,
+					origin = 0.001 * l.normalize(to_light_vec) + col_vec,
 					dir = l.normalize(to_light_vec),
 				},
 			); i.w > 0 && i.w < l.length(to_light_vec) {
@@ -122,15 +128,15 @@ shade_pixel :: proc(ray: Ray, intersection: rl.Vector4, mat: Material) -> rl.Col
 			}
 		}
 		middle_vec_n := l.normalize(l.normalize(to_light_vec) + l.normalize(to_cam_vec))
+		specular +=
+			m.min(light.w, 30) *
+			0.1 *
+			m.pow(m.max(0, l.dot(intersection.xyz, middle_vec_n)), mat.phong_exp)
 		if !in_shadow {
 			distance := 1 / (m.pow(l.length(to_light_vec), 2) + 2)
 			diffuse +=
 				light.w * distance * m.max(0, l.dot(intersection.xyz, l.normalize(to_light_vec)))
 		}
-		specular +=
-			m.min(light.w, 30) *
-			0.1 *
-			m.pow(m.max(0, l.dot(intersection.xyz, middle_vec_n)), mat.phong_exp)
 
 	}
 	return {
@@ -200,7 +206,7 @@ draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, heig
 					   0 {
 						floor_tile_color = rl.WHITE
 					}
-					mat = {floor_tile_color, rl.WHITE, 10000}
+					mat = {floor_tile_color, rl.WHITE, 100}
 				}
 			}
 
@@ -213,32 +219,23 @@ draw_cast_rays :: proc(pixels: []rl.Color, screen_plane: rl.Vector4, width, heig
 				}
 			}
 			if surface.w == -1 {continue}
-			pixels[sy * width + sx] = fog(surface.w, shade_pixel(ray, surface, mat))
+			pixels[sy * width + sx] = fog(surface.w, shade_pixel(ray, surface, mat), rl.SKYBLUE)
 		}
 	}
 }
-
+// TODO: Move ambient to lights
 // TODO: Reflective surfaces
 // TODO: Triangle intersections
 
 draw :: proc() {
+	SCLFN :: m.min // min = fit, max = scale
 	wsz := [2]i32{rl.GetRenderWidth(), rl.GetRenderHeight()}
-	// x/y start of centered render rect sized by SCALE
-	rect_start := rl.Vector2 {
-		(f32(wsz.x) - f32(RENDER_WIDTH) * SCALE) / 2,
-		(f32(wsz.y) - f32(RENDER_HEIGHT) * SCALE) / 2,
-	}
+	prop := f32(SCLFN(wsz.x, wsz.y)) / SCLFN(RENDER_WIDTH, RENDER_HEIGHT) // window size divided by render size
 
 	rl.BeginDrawing()
 	rl.ClearBackground(rl.BLACK)
-	rl.DrawRectangle(
-		i32(rect_start.x),
-		i32(rect_start.y),
-		RENDER_WIDTH * SCALE,
-		RENDER_HEIGHT * SCALE,
-		rl.BLACK,
-	)
-	rl.DrawTextureEx(g_screen_tex, rect_start, 0, SCALE, rl.WHITE)
+	rl.DrawRectangle(0, 0, i32(RENDER_WIDTH * prop), i32(RENDER_HEIGHT * prop), rl.SKYBLUE)
+	rl.DrawTextureEx(g_screen_tex, 0, 0, prop, rl.WHITE)
 	rl.EndDrawing()
 }
 
@@ -306,7 +303,7 @@ game_memory_size :: proc() -> int {
 @(export)
 game_hot_reloaded :: proc(old: rawptr) {
 	g = (^Game_Memory)(old)
-	sp := get_screen_plane(f32(RENDER_WIDTH) / f32(RENDER_HEIGHT), 60)
+	sp := get_screen_plane(f32(RENDER_WIDTH) / f32(RENDER_HEIGHT), 50)
 	mem.zero_slice(g_screen_data[:])
 	draw_cast_rays(g_screen_data[:], sp, RENDER_WIDTH, RENDER_HEIGHT)
 	g_screen_tex = rl.LoadTextureFromImage(g_screen_img)
