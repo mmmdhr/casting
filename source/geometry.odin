@@ -44,9 +44,13 @@ ray_intersects_sphere :: proc(sphere: Sphere, origin, dir: rl.Vector3) -> Inters
 		distance := (-b - root) / 2
 		if distance >= 0 {
 			normal := l.normalize((origin + dir * distance) - sphere)
+			hemisphere_u: f32 = 0.25
+			if normal.x < 0 {
+				hemisphere_u = 0.75
+			}
 			uv := rl.Vector2 {
-				0.5 + m.atan2(normal.y, normal.x) / m.PI,
-				m.acos(m.max(-1, m.min(1, normal.z))) / m.PI,
+				hemisphere_u + normal.y * 0.25,
+				0.5 - normal.z * 0.5,
 			}
 			result = Intersection{origin, dir, normal, uv, distance}
 		}

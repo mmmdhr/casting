@@ -27,6 +27,7 @@ created.
 
 package game
 
+import "core:log"
 import m "core:math"
 import "core:mem"
 import rl "vendor:raylib"
@@ -75,12 +76,10 @@ update :: proc() {
 	}
 }
 
+TEXTURE_PATH :: "assets/checker.png"
+
 spheres := [?]Sphere {
-	{
-		{0, 0, 0},
-		{phong_exp = 200, reflectivity = 0, shader = Checkerboard_Shader{rl.WHITE, rl.RED, 8}},
-		1,
-	},
+	{{0, 0, 0}, {phong_exp = 200, reflectivity = 0, shader = Texture_Shader{}}, 1},
 	{{0, 2.2, 0}, {phong_exp = 100, reflectivity = 0.9, shader = Plain_Color_Shader{rl.BLACK}}, 1},
 	{
 		{0, 4.4, 0},
@@ -174,6 +173,13 @@ game_memory_size :: proc() -> int {
 @(export)
 game_hot_reloaded :: proc(old: rawptr) {
 	g = (^Game_Memory)(old)
+	// bind the texture to the first sphere; this runs on startup too.
+	shader: Texture_Shader
+	if !texture_shader_bind(&shader, TEXTURE_PATH) {
+		log.errorf("could not load texture %s", TEXTURE_PATH)
+	} else {
+		spheres[0].mat.shader = shader
+	}
 	screen_plane := get_screen_plane(f32(RENDER_WIDTH) / f32(RENDER_HEIGHT), FIELD_OF_VIEW_DEGREES)
 	mem.zero_slice(g_screen_data[:])
 	draw_cast_rays(g_screen_data[:], screen_plane, RENDER_WIDTH, RENDER_HEIGHT, BACKGROUND_COLOR)
