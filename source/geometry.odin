@@ -23,9 +23,10 @@ Surface :: struct {
 }
 
 Sphere :: struct {
-	using _: GameObject,
-	mat:     Material,
-	radius:  f32,
+	using _:   GameObject,
+	mat:       Material,
+	radius:    f32,
+	rotation:  rl.Vector3, // euler angles in degrees
 }
 
 GameObjectPtr :: union {
@@ -44,14 +45,31 @@ ray_intersects_sphere :: proc(sphere: Sphere, origin, dir: rl.Vector3) -> Inters
 		distance := (-b - root) / 2
 		if distance >= 0 {
 			normal := l.normalize((origin + dir * distance) - sphere)
-			hemisphere_u: f32 = 0.25
-			if normal.x < 0 {
-				hemisphere_u = 0.75
+			rotation := rl.Vector3{
+				m.to_radians(sphere.rotation.x),
+				m.to_radians(sphere.rotation.y),
+				m.to_radians(sphere.rotation.z),
 			}
-			uv := rl.Vector2 {
-				hemisphere_u + normal.y * 0.25,
-				0.5 - normal.z * 0.5,
+			cos_x, sin_x := m.cos(rotation.x), m.sin(rotation.x)
+			cos_y, sin_y := m.cos(rotation.y), m.sin(rotation.y)
+			cos_z, sin_z := m.cos(rotation.z), m.sin(rotation.z)
+			// apply the inverse z-y-x euler rotation to get local coordinates
+			rotated_z := rl.Vector3{
+				cos_z*normal.x + sin_z*normal.y,
+				-sin_z*normal.x + cos_z*normal.y,
+				normal.z,
 			}
+			rotated_y := rl.Vector3{
+				cos_y*rotated_z.x - sin_y*rotated_z.z,
+				rotated_z.y,
+				sin_y*rotated_z.x + cos_y*rotated_z.z,
+			}
+			local_normal := rl.Vector3{
+				rotated_y.x,
+				cos_x*rotated_y.y + sin_x*rotated_y.z,
+				-sin_x*rotated_y.y + cos_x*rotated_y.z,
+			}
+			uv := rl.Vector2{0.5 + local_normal.y * 0.5, 0.5 - local_normal.z * 0.5}
 			result = Intersection{origin, dir, normal, uv, distance}
 		}
 	}
