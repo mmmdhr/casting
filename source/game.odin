@@ -36,25 +36,25 @@ Game_Memory :: struct {
 	run: bool,
 }
 
-RENDER_WIDTH :: 400
-RENDER_HEIGHT :: 400
-BACKGROUND_COLOR :: rl.SKYBLUE
+RENDER_WIDTH :: 700
+RENDER_HEIGHT :: 700
+BACKGROUND_COLOR :: rl.BLACK
 WINDOW_WIDTH :: 200
 WINDOW_HEIGHT :: 200
 TARGET_FPS :: 0
 
-CAMERA_ORIGIN :: rl.Vector3{5, -1, 0}
-CAMERA_ROTATION_DEGREES :: -62.0
+CAMERA_ORIGIN :: rl.Vector3{5, -2.5, 0}
+CAMERA_ROTATION_DEGREES :: -50.0
 FIELD_OF_VIEW_DEGREES :: 60.0
 SCREEN_PLANE_HALF_WIDTH :: 0.5
 
-FOG_DENSITY :: 0.01
-AMBIENT_LIGHT_INTENSITY :: 0.45
+FOG_DENSITY :: 0.02
+AMBIENT_LIGHT_INTENSITY :: 0.35
 SPECULAR_LIGHT_CAP :: 30
 SPECULAR_INTENSITY_SCALE :: 0.1
 SHADOW_RAY_BIAS :: 0.00001
 REFLECTION_RAY_BIAS :: 0.0001
-MAX_REFLECTION_BOUNCES :: 16
+MAX_REFLECTION_BOUNCES :: 3
 
 
 g: ^Game_Memory
@@ -79,22 +79,32 @@ update :: proc() {
 TEXTURE_PATH :: "assets/ball.png"
 
 spheres := [?]Sphere {
-	{{0, 0, 0}, {phong_exp = 200, reflectivity = 0, shader = Texture_Shader{}}, 1, {0, -30, -10}},
+	{
+		{0, 0, 1},
+		{phong_exp = 200, reflectivity = 0, shader = Texture_Shader{}},
+		1,
+		{0, -30, -10},
+		.ORTHOGRAPHIC,
+	},
 	{
 		{0, 2.2, 0},
 		{phong_exp = 100, reflectivity = 0.9, shader = Plain_Color_Shader{rl.BLACK}},
 		1,
 		{0, 0, 0},
+		.ORTHOGRAPHIC,
 	},
 	{
 		{0, 4.4, 0},
-		{phong_exp = 100, reflectivity = 0, shader = Checkerboard_Shader{rl.BLUE, rl.BLACK, 8}},
+		{phong_exp = 100, reflectivity = 0, shader = Checkerboard_Shader{rl.BLUE, rl.BLACK, 4}},
 		1,
 		{0, 0, 0},
+		.EQUIRECTANGULAR,
 	},
 }
 
-lights := [?]Light{{{2.0, -4000.5, 10000}, rl.WHITE, 30000000}}
+lights := [?]Light {
+	DirectionalLight{{-20, -70, 0}, rl.WHITE, 1},
+}
 
 surfaces := [?]Surface {
 	{

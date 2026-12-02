@@ -23,15 +23,64 @@ Surface :: struct {
 }
 
 Sphere :: struct {
-	using _:   GameObject,
-	mat:       Material,
-	radius:    f32,
-	rotation:  rl.Vector3, // euler angles in degrees
+	using _:       GameObject,
+	mat:           Material,
+	radius:        f32,
+	rotation:      rl.Vector3, // euler angles in degrees
+	uv_projection: Sphere_UV_Projection,
+}
+
+Sphere_UV_Projection :: enum {
+	ORTHOGRAPHIC,
+	EQUIRECTANGULAR,
 }
 
 GameObjectPtr :: union {
 	^Sphere,
 	^Surface,
+}
+
+euler_to_direction :: proc(rotation_degrees: rl.Vector3) -> rl.Vector3 {
+	rotation := rl.Vector3{
+		m.to_radians(rotation_degrees.x),
+		m.to_radians(rotation_degrees.y),
+		m.to_radians(rotation_degrees.z),
+	}
+	cos_x, sin_x := m.cos(rotation.x), m.sin(rotation.x)
+	cos_y, sin_y := m.cos(rotation.y), m.sin(rotation.y)
+	return rl.Vector3{
+		sin_y,
+		-sin_x * cos_y,
+		cos_x * cos_y,
+	}
+}
+
+euler_to_local_vector :: proc(rotation_degrees, vector: rl.Vector3) -> rl.Vector3 {
+	rotation := rl.Vector3{
+		m.to_radians(rotation_degrees.x),
+		m.to_radians(rotation_degrees.y),
+		m.to_radians(rotation_degrees.z),
+	}
+	cos_x, sin_x := m.cos(rotation.x), m.sin(rotation.x)
+	cos_y, sin_y := m.cos(rotation.y), m.sin(rotation.y)
+	cos_z, sin_z := m.cos(rotation.z), m.sin(rotation.z)
+
+	// apply the inverse z-y-x euler rotation to get local coordinates
+	rotated_z := rl.Vector3{
+		cos_z*vector.x + sin_z*vector.y,
+		-sin_z*vector.x + cos_z*vector.y,
+		vector.z,
+	}
+	rotated_y := rl.Vector3{
+		cos_y*rotated_z.x - sin_y*rotated_z.z,
+		rotated_z.y,
+		sin_y*rotated_z.x + cos_y*rotated_z.z,
+	}
+	return rl.Vector3{
+		rotated_y.x,
+		cos_x*rotated_y.y + sin_x*rotated_y.z,
+		-sin_x*rotated_y.y + cos_x*rotated_y.z,
+	}
 }
 
 ray_intersects_sphere :: proc(sphere: Sphere, origin, dir: rl.Vector3) -> Intersection {
@@ -45,31 +94,18 @@ ray_intersects_sphere :: proc(sphere: Sphere, origin, dir: rl.Vector3) -> Inters
 		distance := (-b - root) / 2
 		if distance >= 0 {
 			normal := l.normalize((origin + dir * distance) - sphere)
-			rotation := rl.Vector3{
-				m.to_radians(sphere.rotation.x),
-				m.to_radians(sphere.rotation.y),
-				m.to_radians(sphere.rotation.z),
+			local_normal := euler_to_local_vector(sphere.rotation, normal)
+			uv: rl.Vector2
+			switch sphere.uv_projection {
+			case .ORTHOGRAPHIC:
+				uv = rl.Vector2{0.5 + local_normal.y * 0.5, 0.5 - local_normal.z * 0.5}
+			case .EQUIRECTANGULAR:
+				// use local y as the pole axis; longitude wraps around the xz plane
+				uv = rl.Vector2 {
+					0.5 + m.atan2(local_normal.y, local_normal.x) / (m.PI),
+					m.acos(m.max(-1, m.min(1, local_normal.z))) / m.PI,
+				}
 			}
-			cos_x, sin_x := m.cos(rotation.x), m.sin(rotation.x)
-			cos_y, sin_y := m.cos(rotation.y), m.sin(rotation.y)
-			cos_z, sin_z := m.cos(rotation.z), m.sin(rotation.z)
-			// apply the inverse z-y-x euler rotation to get local coordinates
-			rotated_z := rl.Vector3{
-				cos_z*normal.x + sin_z*normal.y,
-				-sin_z*normal.x + cos_z*normal.y,
-				normal.z,
-			}
-			rotated_y := rl.Vector3{
-				cos_y*rotated_z.x - sin_y*rotated_z.z,
-				rotated_z.y,
-				sin_y*rotated_z.x + cos_y*rotated_z.z,
-			}
-			local_normal := rl.Vector3{
-				rotated_y.x,
-				cos_x*rotated_y.y + sin_x*rotated_y.z,
-				-sin_x*rotated_y.y + cos_x*rotated_y.z,
-			}
-			uv := rl.Vector2{0.5 + local_normal.y * 0.5, 0.5 - local_normal.z * 0.5}
 			result = Intersection{origin, dir, normal, uv, distance}
 		}
 	}
