@@ -41,46 +41,35 @@ GameObjectPtr :: union {
 }
 
 euler_to_direction :: proc(rotation_degrees: rl.Vector3) -> rl.Vector3 {
-	rotation := rl.Vector3{
+	rotation := rl.Vector3 {
 		m.to_radians(rotation_degrees.x),
 		m.to_radians(rotation_degrees.y),
 		m.to_radians(rotation_degrees.z),
 	}
 	cos_x, sin_x := m.cos(rotation.x), m.sin(rotation.x)
 	cos_y, sin_y := m.cos(rotation.y), m.sin(rotation.y)
-	return rl.Vector3{
-		sin_y,
-		-sin_x * cos_y,
-		cos_x * cos_y,
-	}
+	return rl.Vector3{sin_y, -sin_x * cos_y, cos_x * cos_y}
 }
 
-euler_to_local_vector :: proc(rotation_degrees, vector: rl.Vector3) -> rl.Vector3 {
-	rotation := rl.Vector3{
+euler_rotation_matrix :: proc(rotation_degrees: rl.Vector3) -> l.Matrix3f32 {
+	rotation := rl.Vector3 {
 		m.to_radians(rotation_degrees.x),
 		m.to_radians(rotation_degrees.y),
 		m.to_radians(rotation_degrees.z),
 	}
-	cos_x, sin_x := m.cos(rotation.x), m.sin(rotation.x)
-	cos_y, sin_y := m.cos(rotation.y), m.sin(rotation.y)
-	cos_z, sin_z := m.cos(rotation.z), m.sin(rotation.z)
+	// local-to-world rotation order is z-y-x
+	return l.matrix3_from_euler_angles(rotation.z, rotation.y, rotation.x, .ZYX)
+}
 
-	// apply the inverse z-y-x euler rotation to get local coordinates
-	rotated_z := rl.Vector3{
-		cos_z*vector.x + sin_z*vector.y,
-		-sin_z*vector.x + cos_z*vector.y,
-		vector.z,
-	}
-	rotated_y := rl.Vector3{
-		cos_y*rotated_z.x - sin_y*rotated_z.z,
-		rotated_z.y,
-		sin_y*rotated_z.x + cos_y*rotated_z.z,
-	}
-	return rl.Vector3{
-		rotated_y.x,
-		cos_x*rotated_y.y + sin_x*rotated_y.z,
-		-sin_x*rotated_y.y + cos_x*rotated_y.z,
-	}
+local_to_world_vector :: proc(rotation_degrees, vector: rl.Vector3) -> rl.Vector3 {
+	rotation_mat := euler_rotation_matrix(rotation_degrees)
+	return l.matrix_mul_vector(rotation_mat, vector)
+}
+
+world_to_local_vector :: proc(rotation_degrees, vector: rl.Vector3) -> rl.Vector3 {
+	rotation_mat := euler_rotation_matrix(rotation_degrees)
+	// for an orthonormal rotation basis, r^-1 = r^t
+	return l.matrix_mul_vector(l.transpose(rotation_mat), vector)
 }
 
 ray_intersects_sphere :: proc(sphere: Sphere, origin, dir: rl.Vector3) -> Intersection {
@@ -94,7 +83,7 @@ ray_intersects_sphere :: proc(sphere: Sphere, origin, dir: rl.Vector3) -> Inters
 		distance := (-b - root) / 2
 		if distance >= 0 {
 			normal := l.normalize((origin + dir * distance) - sphere)
-			local_normal := euler_to_local_vector(sphere.rotation, normal)
+			local_normal := world_to_local_vector(sphere.rotation, normal)
 			uv: rl.Vector2
 			switch sphere.uv_projection {
 			case .ORTHOGRAPHIC:
