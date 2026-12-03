@@ -22,6 +22,11 @@ Surface :: struct {
 	dir:     rl.Vector3,
 }
 
+Triangle :: struct {
+	pos: [3]rl.Vector3,
+	mat: Material,
+}
+
 Sphere :: struct {
 	using _:       GameObject,
 	mat:           Material,
@@ -38,6 +43,7 @@ Sphere_UV_Projection :: enum {
 GameObjectPtr :: union {
 	^Sphere,
 	^Surface,
+	^Triangle,
 }
 
 euler_to_direction :: proc(rotation_degrees: rl.Vector3) -> rl.Vector3 {
@@ -104,30 +110,85 @@ ray_intersects_sphere :: proc(sphere: Sphere, origin, dir: rl.Vector3) -> Inters
 
 ray_intersects_surface :: proc(surface: Surface, origin, dir: rl.Vector3) -> Intersection {
 	denominator := l.dot(surface.dir, dir)
-	result := NO_INTERSECTION
-	if denominator != 0 {
-		distance := -l.dot(surface.dir, origin - surface) / denominator
-		if distance > 0 {
-			normal := l.normalize(surface.dir)
-			reference_axis := rl.Vector3{0, 0, 1}
-			if m.abs(normal.z) > 0.999 {
-				reference_axis = rl.Vector3{0, 1, 0}
-			}
-			tangent := l.normalize(l.cross(reference_axis, normal))
-			bitangent := l.cross(normal, tangent)
-			point := origin + dir * distance
-			relative_point := point - surface
-			uv := rl.Vector2{l.dot(relative_point, tangent), l.dot(relative_point, bitangent)}
-			result = Intersection{origin, dir, normal, uv, distance}
-		}
+
+	if denominator == 0 {
+		return NO_INTERSECTION
 	}
 
+	distance := -l.dot(surface.dir, origin - surface) / denominator
+
+	if distance <= 0 {
+		return NO_INTERSECTION
+	}
+
+	normal := l.normalize(surface.dir)
+	reference_axis := rl.Vector3{0, 0, 1}
+
+	if m.abs(normal.z) > 0.999 {
+		reference_axis = rl.Vector3{0, 1, 0}
+	}
+
+	tangent := l.normalize(l.cross(reference_axis, normal))
+	bitangent := l.cross(normal, tangent)
+	relative_point := origin + dir * distance - surface
+	uv := rl.Vector2{l.dot(relative_point, tangent), l.dot(relative_point, bitangent)}
+
+	return Intersection{origin, dir, normal, uv, distance}
+}
+
+matrix3_replace_column :: proc(base: l.Matrix3f32, column: int, values: [3]f32) -> l.Matrix3f32 {
+	result := base
+	for row in 0 ..< 3 {
+		result[row, column] = values[row]
+	}
 	return result
+}
+
+ray_intersects_triangle :: proc(triangle: Triangle, origin, dir: rl.Vector3) -> Intersection {
+	// "fundamentals of computer graphics", chapter 4
+	a, b, c := triangle.pos[0], triangle.pos[1], triangle.pos[2]
+	bma := b - a
+	cma := c - a
+
+	// odinfmt: disable
+	coef := l.Matrix3f32 {
+		dir.x, -bma.x, -cma.x,
+		dir.y, -bma.y, -cma.y,
+		dir.z, -bma.z, -cma.z,
+	}
+	rhs := [3]f32{a.x - origin.x, a.y - origin.y, a.z - origin.z}
+	det := l.matrix3x3_determinant(coef)
+	if m.abs(det) <= 1e-8 * l.length(bma) * l.length(cma) {
+		return NO_INTERSECTION
+	}
+
+	inv_det := 1 / det
+	t_coef := matrix3_replace_column(coef, 0, rhs)
+	beta_coef := matrix3_replace_column(coef, 1, rhs)
+	gamma_coef := matrix3_replace_column(coef, 2, rhs)
+	// odinfmt: enable
+	t := l.matrix3x3_determinant(t_coef) * inv_det
+	beta := l.matrix3x3_determinant(beta_coef) * inv_det
+	gamma := l.matrix3x3_determinant(gamma_coef) * inv_det
+	alpha := 1 - beta - gamma
+
+	if t <= 0 {
+		return NO_INTERSECTION
+	}
+
+	if alpha < 0 || beta < 0 || gamma < 0 {
+		return NO_INTERSECTION
+	}
+
+	normal := l.normalize(l.cross(bma, cma))
+	uv := rl.Vector2{beta, gamma}
+	return Intersection{origin, dir, normal, uv, t}
 }
 
 ray_intersects :: proc {
 	ray_intersects_sphere,
 	ray_intersects_surface,
+	ray_intersects_triangle,
 }
 
 material_of :: proc(object: GameObjectPtr) -> Material {
@@ -141,6 +202,8 @@ material_of :: proc(object: GameObjectPtr) -> Material {
 	case ^Sphere:
 		material = v.mat
 	case ^Surface:
+		material = v.mat
+	case ^Triangle:
 		material = v.mat
 	}
 	return material
@@ -162,6 +225,14 @@ cast_ray :: proc(origin, dir: rl.Vector3, limit: f32) -> (GameObjectPtr, Interse
 		i := ray_intersects(su, origin, dir)
 		if i.dist >= 0 && (nearest_ptr == nil || i.dist < nearest.dist) {
 			nearest_ptr = &su
+			nearest = i
+		}
+	}
+
+	for &tr in triangles {
+		i := ray_intersects(tr, origin, dir)
+		if i.dist >= 0 && (nearest_ptr == nil || i.dist < nearest.dist) {
+			nearest_ptr = &tr
 			nearest = i
 		}
 	}

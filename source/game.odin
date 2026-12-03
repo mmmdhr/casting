@@ -78,14 +78,25 @@ update :: proc() {
 
 TEXTURE_PATH :: "assets/ball.png"
 
-spheres := [?]Sphere {
+triangles := [?]Triangle {
 	{
-		{0, 0, 1},
-		{phong_exp = 200, reflectivity = 0, shader = Texture_Shader{}},
-		1,
-		{0, -30, -10},
-		.ORTHOGRAPHIC,
+		{{0, 0, -1}, {0, 1, 1}, {0, 1, -1}},
+		{phong_exp = 100, reflectivity = 0, shader = Checkerboard_Shader{rl.MAGENTA, rl.GRAY, 4}},
 	},
+	{
+		{{0, 1, 1}, {0, 0, -1}, {0, 0, 1}},
+		{phong_exp = 100, reflectivity = 0, shader = Checkerboard_Shader{rl.MAGENTA, rl.GRAY, 4}},
+	},
+}
+
+spheres := [?]Sphere {
+	// {
+	// 	{0, 0, 1},
+	// 	{phong_exp = 200, reflectivity = 0, shader = Texture_Shader{}},
+	// 	1,
+	// 	{0, -30, -10},
+	// 	.ORTHOGRAPHIC,
+	// },
 	{
 		{0, 2.2, 0},
 		{phong_exp = 100, reflectivity = 0.9, shader = Plain_Color_Shader{rl.BLACK}},
@@ -102,9 +113,7 @@ spheres := [?]Sphere {
 	},
 }
 
-lights := [?]Light {
-	DirectionalLight{{-20, -70, 0}, rl.WHITE, 1},
-}
+lights := [?]Light{DirectionalLight{{-20, -70, 0}, rl.WHITE, 1}}
 
 surfaces := [?]Surface {
 	{
