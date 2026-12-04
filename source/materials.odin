@@ -2,7 +2,9 @@ package game
 
 import m "core:math"
 import l "core:math/linalg"
+import "core:c"
 import rl "vendor:raylib"
+import stbi "vendor:stb/image"
 
 Plain_Color_Shader :: struct {
 	color: rl.Color,
@@ -19,6 +21,7 @@ Texture_Shader :: struct {
 	normal_width, normal_height: int,
 	normal_data:                 []rl.Color,
 	normal_strength:             f32,
+	uv_scale:                    rl.Vector2,
 }
 
 Shader :: union {
@@ -82,25 +85,39 @@ sample_skybox :: proc(d: rl.Vector3, fallback: rl.Color) -> rl.Color {
 }
 
 texture_load_rgba :: proc(path: cstring) -> (width, height: int, data: []rl.Color, ok: bool) {
-	image := rl.LoadImage(path)
-	if image.data == nil {
+	file_data, loaded := read_entire_file(string(path))
+	if !loaded || len(file_data) == 0 {
 		return
 	}
-	rl.ImageFormat(&image, .UNCOMPRESSED_R8G8B8A8)
-	defer rl.UnloadImage(image)
-	if image.data == nil || image.format != .UNCOMPRESSED_R8G8B8A8 {
-		return
-	}
+	defer delete(file_data)
 
-	width = int(image.width)
-	height = int(image.height)
+	raw_width, raw_height, channels: c.int
+	raw := stbi.load_from_memory(
+		&file_data[0],
+		c.int(len(file_data)),
+		&raw_width,
+		&raw_height,
+		&channels,
+		4,
+	)
+	if raw == nil {
+		return
+	}
+	defer stbi.image_free(raw)
+
+	width = int(raw_width)
+	height = int(raw_height)
 	if width <= 0 || height <= 0 {
 		return
 	}
 
-	pixels := cast([^]rl.Color)image.data
 	data = make([]rl.Color, width * height)
-	copy(data, pixels[:len(data)])
+	for y in 0 ..< height {
+		for x in 0 ..< width {
+			i := (y * width + x) * 4
+			data[y * width + x] = rl.Color{raw[i], raw[i + 1], raw[i + 2], raw[i + 3]}
+		}
+	}
 	ok = true
 	return
 }
@@ -115,6 +132,7 @@ texture_shader_bind :: proc(shader: ^Texture_Shader, path: cstring) -> bool {
 	shader.width = width
 	shader.height = height
 	shader.data = data
+	shader.uv_scale = {1, 1}
 	return ok
 }
 
@@ -183,7 +201,7 @@ sample_texture_normal :: proc(mat: Material, uv: rl.Vector2) -> rl.Vector3 {
 			shader.normal_data,
 			shader.normal_width,
 			shader.normal_height,
-			uv,
+			uv * shader.uv_scale,
 		)
 		result = rl.Vector3{
 			(f32(normal.r) / 127.5 - 1) * shader.normal_strength,
@@ -219,7 +237,7 @@ apply_normal_map :: proc(isc: Intersection, mat: Material) -> Intersection {
 // nearest-neighbor sampling with uv wrapping, so plane uvs in world
 // coordinates can be far from [0, 1].
 texture_sample :: proc(shader: Texture_Shader, uv: rl.Vector2) -> rl.Color {
-	return texture_sample_data(shader.data, shader.width, shader.height, uv)
+	return texture_sample_data(shader.data, shader.width, shader.height, uv * shader.uv_scale)
 }
 
 texture_sample_data :: proc(data: []rl.Color, width, height: int, uv: rl.Vector2) -> rl.Color {

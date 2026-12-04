@@ -123,12 +123,18 @@ linear_rgb :: proc(c: rl.Color) -> rl.Vector3 {
 // inverse of the face orientation in sample_skybox, before normalization.
 cube_direction :: proc(face: Cube_Face, u, v: f32) -> rl.Vector3 {
 	switch face {
-	case .PX: return {1, u, -v}
-	case .NX: return {-1, -u, -v}
-	case .PY: return {-u, 1, -v}
-	case .NY: return {u, -1, -v}
-	case .PZ: return {v, u, 1}
-	case .NZ: return {-v, u, -1}
+	case .PX:
+		return {1, u, -v}
+	case .NX:
+		return {-1, -u, -v}
+	case .PY:
+		return {-u, 1, -v}
+	case .NY:
+		return {u, -1, -v}
+	case .PZ:
+		return {v, u, 1}
+	case .NZ:
+		return {-v, u, -1}
 	}
 	unreachable()
 }
@@ -182,9 +188,16 @@ compile_ambient_cube :: proc() {
 
 	// one diffuse bounce from the ground, averaged over a unit uv square.
 	albedo := rl.Vector3{}
+	uv_extent := rl.Vector2{1, 1}
+	#partial switch shader in floor.mat.shader {
+	case Texture_Shader:
+		if shader.uv_scale.x > 0 && shader.uv_scale.y > 0 {
+			uv_extent = rl.Vector2{1 / shader.uv_scale.x, 1 / shader.uv_scale.y}
+		}
+	}
 	for y in 0 ..< N {
 		for x in 0 ..< N {
-			uv := rl.Vector2{f32(x) + 0.5, f32(y) + 0.5} / N
+			uv := rl.Vector2{f32(x) + 0.5, f32(y) + 0.5} / N * uv_extent
 			albedo += linear_rgb(material_color(floor.mat, uv))
 		}
 	}
@@ -209,7 +222,7 @@ ambient_color :: proc(n: rl.Vector3) -> rl.Vector3 {
 	x := ambient_cube[.PX if n.x >= 0 else .NX]
 	y := ambient_cube[.PY if n.y >= 0 else .NY]
 	z := ambient_cube[.PZ if n.z >= 0 else .NZ]
-	weights := n * n
+	weights := n * n * 1
 	return x * weights.x + y * weights.y + z * weights.z
 }
 

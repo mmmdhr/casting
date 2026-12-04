@@ -87,6 +87,8 @@ SKYBOX_PATHS := [Cube_Face]cstring {
 	.PZ = "assets/skybox/pz.png",
 	.NZ = "assets/skybox/nz.png",
 }
+WATER_TEXTURE_PATH :: "assets/water.jpg"
+WATER_NORMAL_PATH :: "assets/water_normal.jpg"
 skybox: [Cube_Face]Material = {
 	// Any face can use Plain_Color_Shader instead of Texture_Shader.
 	.PX = {shader = Texture_Shader{}},
@@ -157,7 +159,7 @@ lights := [?]Light{DirectionalLight{{0, 46, 145}, rl.WHITE, 0.6}}
 surfaces := [?]Surface {
 	{
 		{0, 0, -1},
-		{phong_exp = 10, reflectivity = 0.2, shader = Checkerboard_Shader{rl.BLACK, rl.WHITE, 1}},
+		{phong_exp = 64, reflectivity = 0.25, shader = Texture_Shader{}},
 		{0, 0, 1},
 		{},
 		{},
@@ -234,6 +236,9 @@ game_release_module_resources :: proc() {
 	for &sphere in spheres {
 		material_unbind_texture(&sphere.mat)
 	}
+	for i in 0 ..< len(surfaces) {
+		material_unbind_texture(&surfaces[i].mat)
+	}
 
 	for face in Cube_Face {
 		material_unbind_texture(&skybox[face])
@@ -259,17 +264,27 @@ game_memory_size :: proc() -> int {
 game_hot_reloaded :: proc(old: rawptr) {
 	g = (^Game_Memory)(old)
 	// bind the sphere textures on startup and after hot reload.
-	shader: Texture_Shader
-	texture_shader_bind(&shader, "assets/8ball.png")
-	spheres[0].mat.shader = shader
+	if !material_bind_texture(&spheres[0].mat, "assets/8ball.png") {
+		log.error("could not load texture assets/8ball.png")
+	}
+	if !material_bind_texture(&spheres[1].mat, "assets/smile.png") {
+		log.error("could not load texture assets/smile.png")
+	}
+	if !material_bind_texture(&spheres[2].mat, "assets/ball.png") {
+		log.error("could not load texture assets/ball.png")
+	}
 
-	shader = Texture_Shader{}
-	texture_shader_bind(&shader, "assets/smile.png")
-	spheres[1].mat.shader = shader
-
-	shader = Texture_Shader{}
-	texture_shader_bind(&shader, "assets/ball.png")
-	spheres[2].mat.shader = shader
+	if !material_bind_texture(&surfaces[0].mat, WATER_TEXTURE_PATH) {
+		log.errorf("could not load floor texture %s", WATER_TEXTURE_PATH)
+	} else {
+		if !material_bind_normal_map(&surfaces[0].mat, WATER_NORMAL_PATH, 0.55) {
+			log.errorf("could not load floor normal map %s", WATER_NORMAL_PATH)
+		}
+		#partial switch &floor_shader in surfaces[0].mat.shader {
+		case Texture_Shader:
+			floor_shader.uv_scale = {0.2, 0.1}
+		}
+	}
 
 	for face in Cube_Face {
 		#partial switch face_shader in skybox[face].shader {
