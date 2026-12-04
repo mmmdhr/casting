@@ -27,6 +27,20 @@ Triangle :: struct {
 	mat: Material,
 }
 
+Cone :: struct {
+	using _: GameObject,
+	mat: Material,
+	radius, height: f32,
+	rotation: rl.Vector3,
+}
+
+Cube :: struct {
+	using _: GameObject,
+	mat: Material,
+	size: rl.Vector3,
+	rotation: rl.Vector3,
+}
+
 Sphere :: struct {
 	using _:       GameObject,
 	mat:           Material,
@@ -44,6 +58,8 @@ GameObjectPtr :: union {
 	^Sphere,
 	^Surface,
 	^Triangle,
+	^Cone,
+	^Cube,
 }
 
 euler_to_direction :: proc(rotation_degrees: rl.Vector3) -> rl.Vector3 {
@@ -185,10 +201,148 @@ ray_intersects_triangle :: proc(triangle: Triangle, origin, dir: rl.Vector3) -> 
 	return Intersection{origin, dir, normal, uv, t}
 }
 
+ray_intersects_cone :: proc(cone: Cone, origin, dir: rl.Vector3) -> Intersection {
+	if cone.radius <= 0 || cone.height <= 0 {
+		return NO_INTERSECTION
+	}
+
+	local_origin := world_to_local_vector(cone.rotation, origin - cone)
+	local_dir := world_to_local_vector(cone.rotation, dir)
+	slope := cone.radius / cone.height
+	slope_squared := slope * slope
+	height_from_apex := cone.height - local_origin.z
+
+	a := local_dir.x*local_dir.x + local_dir.y*local_dir.y - slope_squared*local_dir.z*local_dir.z
+	b := 2 * (
+		local_origin.x*local_dir.x +
+		local_origin.y*local_dir.y +
+		slope_squared*height_from_apex*local_dir.z
+	)
+	c := local_origin.x*local_origin.x + local_origin.y*local_origin.y -
+	     slope_squared*height_from_apex*height_from_apex
+
+	side_t: f32 = -1
+	if m.abs(a) <= 1e-8 {
+		if m.abs(b) > 1e-8 {
+			t := -c / b
+			z := local_origin.z + t*local_dir.z
+			if t > 0 && z >= 0 && z <= cone.height {
+				side_t = t
+			}
+		}
+	} else {
+		discriminant := b*b - 4*a*c
+		if discriminant >= 0 {
+			sqrt_discriminant := m.sqrt(discriminant)
+			roots := [2]f32{(-b - sqrt_discriminant) / (2 * a), (-b + sqrt_discriminant) / (2 * a)}
+			for t in roots {
+				z := local_origin.z + t*local_dir.z
+				if t > 0 && z >= 0 && z <= cone.height && (side_t < 0 || t < side_t) {
+					side_t = t
+				}
+			}
+		}
+	}
+
+	hit_t := side_t
+	local_normal: rl.Vector3
+	uv: rl.Vector2
+	if side_t > 0 {
+		local_point := local_origin + side_t*local_dir
+		normal_candidate := rl.Vector3{
+			local_point.x,
+			local_point.y,
+			slope_squared * (cone.height - local_point.z),
+		}
+		if l.length(normal_candidate) > 1e-8 {
+			local_normal = l.normalize(normal_candidate)
+		} else {
+			local_normal = rl.Vector3{0, 0, 1}
+		}
+		uv = rl.Vector2{
+			0.5 + m.atan2(local_point.y, local_point.x) / (2 * m.PI),
+			local_point.z / cone.height,
+		}
+	}
+
+	if local_dir.z != 0 {
+		cap_t := -local_origin.z / local_dir.z
+		cap_point := local_origin + cap_t*local_dir
+		if cap_t > 0 && cap_point.x*cap_point.x+cap_point.y*cap_point.y <= cone.radius*cone.radius &&
+		   (hit_t < 0 || cap_t < hit_t) {
+			hit_t = cap_t
+			local_normal = rl.Vector3{0, 0, -1}
+			uv = rl.Vector2{
+				0.5 + cap_point.x/(2*cone.radius),
+				0.5 + cap_point.y/(2*cone.radius),
+			}
+		}
+	}
+
+	if hit_t <= 0 {
+		return NO_INTERSECTION
+	}
+
+	world_normal := local_to_world_vector(cone.rotation, local_normal)
+	return Intersection{origin, dir, world_normal, uv, hit_t}
+}
+
+ray_intersects_cube :: proc(cube: Cube, origin, dir: rl.Vector3) -> Intersection {
+	if cube.size.x <= 0 || cube.size.y <= 0 || cube.size.z <= 0 {
+		return NO_INTERSECTION
+	}
+
+	local_origin := world_to_local_vector(cube.rotation, origin - cube)
+	local_dir := world_to_local_vector(cube.rotation, dir)
+	half_size := cube.size / 2
+	vertices := [8]rl.Vector3{
+		{-half_size.x, -half_size.y, -half_size.z},
+		{half_size.x, -half_size.y, -half_size.z},
+		{half_size.x, half_size.y, -half_size.z},
+		{-half_size.x, half_size.y, -half_size.z},
+		{-half_size.x, -half_size.y, half_size.z},
+		{half_size.x, -half_size.y, half_size.z},
+		{half_size.x, half_size.y, half_size.z},
+		{-half_size.x, half_size.y, half_size.z},
+	}
+	face_triangles := [12][3]int{
+		{0, 2, 1}, {0, 3, 2}, // bottom
+		{4, 5, 6}, {4, 6, 7}, // top
+		{0, 4, 7}, {0, 7, 3}, // left
+		{1, 2, 6}, {1, 6, 5}, // right
+		{0, 1, 5}, {0, 5, 4}, // front
+		{3, 7, 6}, {3, 6, 2}, // back
+	}
+
+	nearest := NO_INTERSECTION
+	for face in face_triangles {
+		triangle := Triangle{
+			pos = {
+				vertices[face[0]],
+				vertices[face[1]],
+				vertices[face[2]],
+			},
+			mat = cube.mat,
+		}
+		hit := ray_intersects_triangle(triangle, local_origin, local_dir)
+		if hit.dist >= 0 && (nearest.dist < 0 || hit.dist < nearest.dist) {
+			nearest = hit
+		}
+	}
+	if nearest.dist < 0 {
+		return NO_INTERSECTION
+	}
+
+	world_normal := local_to_world_vector(cube.rotation, nearest.normal)
+	return Intersection{origin, dir, world_normal, nearest.uv, nearest.dist}
+}
+
 ray_intersects :: proc {
 	ray_intersects_sphere,
 	ray_intersects_surface,
 	ray_intersects_triangle,
+	ray_intersects_cone,
+	ray_intersects_cube,
 }
 
 material_of :: proc(object: GameObjectPtr) -> Material {
@@ -204,6 +358,10 @@ material_of :: proc(object: GameObjectPtr) -> Material {
 	case ^Surface:
 		material = v.mat
 	case ^Triangle:
+		material = v.mat
+	case ^Cone:
+		material = v.mat
+	case ^Cube:
 		material = v.mat
 	}
 	return material
@@ -233,6 +391,22 @@ cast_ray :: proc(origin, dir: rl.Vector3, limit: f32) -> (GameObjectPtr, Interse
 		i := ray_intersects(tr, origin, dir)
 		if i.dist >= 0 && (nearest_ptr == nil || i.dist < nearest.dist) {
 			nearest_ptr = &tr
+			nearest = i
+		}
+	}
+
+	for &co in cones {
+		i := ray_intersects(co, origin, dir)
+		if i.dist >= 0 && (nearest_ptr == nil || i.dist < nearest.dist) {
+			nearest_ptr = &co
+			nearest = i
+		}
+	}
+
+	for &cu in cubes {
+		i := ray_intersects(cu, origin, dir)
+		if i.dist >= 0 && (nearest_ptr == nil || i.dist < nearest.dist) {
+			nearest_ptr = &cu
 			nearest = i
 		}
 	}
