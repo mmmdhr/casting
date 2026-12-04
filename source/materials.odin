@@ -50,6 +50,17 @@ material_color :: proc(mat: Material, uv: rl.Vector2) -> rl.Color {
 	return result
 }
 
+// The skydome is camera-centered; rays sample its sphere by direction only.
+sample_sky_dome :: proc(direction: rl.Vector3, fallback: rl.Color) -> rl.Color {
+	#partial switch shader in sky_dome_material.shader {
+	case Texture_Shader:
+		if shader.data != nil {
+			return material_color(sky_dome_material, equirectangular_uv(direction))
+		}
+	}
+	return fallback
+}
+
 // loads an image file with stb image, converts it to rgba pixels and
 // binds the result to the shader. any texture previously bound to the
 // shader is released first. returns false on a load failure.

@@ -78,6 +78,13 @@ update :: proc() {
 
 EIGHT_BALL_TEXTURE_PATH :: "assets/8ball.png"
 SMILE_TEXTURE_PATH :: "assets/smile.png"
+SKY_DOME_TEXTURE_PATH :: "assets/dome.jpg"
+
+sky_dome_material: Material = {
+	phong_exp = 100,
+	reflectivity = 0,
+	shader = Texture_Shader{},
+}
 
 triangles := [?]Triangle {
 	{
@@ -234,6 +241,7 @@ game_release_module_resources :: proc() {
 	for &sphere in spheres {
 		material_unbind_texture(&sphere.mat)
 	}
+	material_unbind_texture(&sky_dome_material)
 }
 
 @(export)
@@ -266,6 +274,12 @@ game_hot_reloaded :: proc(old: rawptr) {
 		log.errorf("could not load texture %s", SMILE_TEXTURE_PATH)
 	} else {
 		spheres[1].mat.shader = shader
+	}
+	shader = Texture_Shader{}
+	if !texture_shader_bind(&shader, SKY_DOME_TEXTURE_PATH) {
+		log.errorf("could not load texture %s", SKY_DOME_TEXTURE_PATH)
+	} else {
+		sky_dome_material.shader = shader
 	}
 	compile_scene()
 	screen_plane := get_screen_plane(f32(RENDER_WIDTH) / f32(RENDER_HEIGHT), FIELD_OF_VIEW_DEGREES)

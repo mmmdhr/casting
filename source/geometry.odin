@@ -100,6 +100,14 @@ world_to_local_vector :: proc(rotation_degrees, vector: rl.Vector3) -> rl.Vector
 	return l.matrix_mul_vector(l.transpose(rotation_mat), vector)
 }
 
+equirectangular_uv :: proc(direction: rl.Vector3) -> rl.Vector2 {
+	normal := l.normalize(direction)
+	return rl.Vector2{
+		0.5 + m.atan2(normal.y, normal.x) / (2 * m.PI),
+		m.acos(m.max(-1, m.min(1, normal.z))) / m.PI,
+	}
+}
+
 compile_scene :: proc() {
 	for &sp in spheres {
 		sp.rotation_matrix = euler_rotation_matrix(sp.rotation)
@@ -145,11 +153,7 @@ ray_intersects_sphere :: proc(sphere: Sphere, origin, dir: rl.Vector3) -> Inters
 			case .ORTHOGRAPHIC:
 				uv = rl.Vector2{0.5 + local_normal.y * 0.5, 0.5 - local_normal.z * 0.5}
 			case .EQUIRECTANGULAR:
-				// use local y as the pole axis; longitude wraps around the xz plane
-				uv = rl.Vector2 {
-					0.5 + m.atan2(local_normal.y, local_normal.x) / (m.PI),
-					m.acos(m.max(-1, m.min(1, local_normal.z))) / m.PI,
-				}
+				uv = equirectangular_uv(local_normal)
 			}
 			result = Intersection{origin, dir, normal, uv, distance}
 		}
@@ -404,48 +408,56 @@ material_of :: proc(object: GameObjectPtr) -> Material {
 	return material
 }
 
-cast_ray :: proc(origin, dir: rl.Vector3, limit: f32) -> (GameObjectPtr, Intersection) {
+raycast_objects :: proc(
+	objects: []$T,
+	origin, dir: rl.Vector3,
+	limit: f32,
+	any_hit: bool,
+	nearest_ptr: ^GameObjectPtr,
+	nearest: ^Intersection,
+) {
+	if any_hit && nearest_ptr^ != nil {
+		return
+	}
+
+	for &object in objects {
+		hit := ray_intersects(object, origin, dir)
+		if hit.dist < 0 {
+			continue
+		}
+
+		if any_hit {
+			if limit == -1 || hit.dist < limit {
+				nearest_ptr^ = &object
+				nearest^ = hit
+				return
+			}
+			continue
+		}
+
+		if nearest_ptr^ == nil || hit.dist < nearest^.dist {
+			nearest_ptr^ = &object
+			nearest^ = hit
+		}
+	}
+}
+
+cast_ray :: proc(
+	origin, dir: rl.Vector3,
+	limit: f32,
+	any_hit := false,
+) -> (GameObjectPtr, Intersection) {
 	nearest_ptr: GameObjectPtr = nil
 	nearest := NO_INTERSECTION
 
-	for &sp in spheres {
-		i := ray_intersects(sp, origin, dir)
-		if i.dist >= 0 && (nearest_ptr == nil || i.dist < nearest.dist) {
-			nearest_ptr = &sp
-			nearest = i
-		}
-	}
+	raycast_objects(spheres[:], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
+	raycast_objects(surfaces[:], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
+	raycast_objects(triangles[:], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
+	raycast_objects(cones[:], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
+	raycast_objects(cubes[:], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
 
-	for &su in surfaces {
-		i := ray_intersects(su, origin, dir)
-		if i.dist >= 0 && (nearest_ptr == nil || i.dist < nearest.dist) {
-			nearest_ptr = &su
-			nearest = i
-		}
-	}
-
-	for &tr in triangles {
-		i := ray_intersects(tr, origin, dir)
-		if i.dist >= 0 && (nearest_ptr == nil || i.dist < nearest.dist) {
-			nearest_ptr = &tr
-			nearest = i
-		}
-	}
-
-	for &co in cones {
-		i := ray_intersects(co, origin, dir)
-		if i.dist >= 0 && (nearest_ptr == nil || i.dist < nearest.dist) {
-			nearest_ptr = &co
-			nearest = i
-		}
-	}
-
-	for &cu in cubes {
-		i := ray_intersects(cu, origin, dir)
-		if i.dist >= 0 && (nearest_ptr == nil || i.dist < nearest.dist) {
-			nearest_ptr = &cu
-			nearest = i
-		}
+	if any_hit {
+		return nearest_ptr, nearest
 	}
 
 	if limit != -1 && limit < nearest.dist {
@@ -457,37 +469,8 @@ cast_ray :: proc(origin, dir: rl.Vector3, limit: f32) -> (GameObjectPtr, Interse
 }
 
 ray_occluded :: proc(origin, dir: rl.Vector3, limit: f32) -> bool {
-	for sp in spheres {
-		i := ray_intersects(sp, origin, dir)
-		if i.dist >= 0 && (limit == -1 || i.dist < limit) {
-			return true
-		}
-	}
-	for su in surfaces {
-		i := ray_intersects(su, origin, dir)
-		if i.dist >= 0 && (limit == -1 || i.dist < limit) {
-			return true
-		}
-	}
-	for tr in triangles {
-		i := ray_intersects(tr, origin, dir)
-		if i.dist >= 0 && (limit == -1 || i.dist < limit) {
-			return true
-		}
-	}
-	for co in cones {
-		i := ray_intersects(co, origin, dir)
-		if i.dist >= 0 && (limit == -1 || i.dist < limit) {
-			return true
-		}
-	}
-	for cu in cubes {
-		i := ray_intersects(cu, origin, dir)
-		if i.dist >= 0 && (limit == -1 || i.dist < limit) {
-			return true
-		}
-	}
-	return false
+	object, _ := cast_ray(origin, dir, limit, true)
+	return object != nil
 }
 
 // TODO: cylinders and cones
