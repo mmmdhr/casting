@@ -77,16 +77,17 @@ calculate_light_intensity :: proc(
 	}
 	diffuse_intensity = light_intensity * attenuation * m.max(0, normal_dot_light)
 
-	_, shadow_intersection := cast_ray(
+	if normal_dot_light <= 0 {
+		return
+	}
+	occluded := ray_occluded(
 		position + SHADOW_RAY_BIAS * to_light_dir,
 		to_light_dir,
 		shadow_limit,
 	)
-	if normal_dot_light <= 0 {
-		specular_intensity = 0
-	}
-	if shadow_intersection != NO_INTERSECTION {
+	if occluded {
 		diffuse_intensity = 0
+		specular_intensity = 0
 	}
 	return specular_intensity, diffuse_intensity
 }

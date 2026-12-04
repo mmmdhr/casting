@@ -44,6 +44,7 @@ Game_API :: struct {
 	update: proc(),
 	should_run: proc() -> bool,
 	shutdown: proc(),
+	cleanup_hot_reload: proc(),
 	shutdown_window: proc(),
 	memory: proc() -> rawptr,
 	memory_size: proc() -> int,
@@ -157,8 +158,10 @@ main :: proc() {
 					// would unload the DLL. The DLL can contain stored info
 					// such as string literals. The old DLLs are only unloaded
 					// on a full reset or on shutdown.
-					append(&old_game_apis, game_api)
-					game_memory := game_api.memory()
+					old_game_api := game_api
+					game_memory := old_game_api.memory()
+					old_game_api.cleanup_hot_reload()
+					append(&old_game_apis, old_game_api)
 					game_api = new_game_api
 					game_api.hot_reloaded(game_memory)
 				} else {

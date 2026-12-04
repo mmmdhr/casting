@@ -89,6 +89,14 @@ texture_shader_unbind :: proc(shader: ^Texture_Shader) {
 	shader^ = Texture_Shader{}
 }
 
+material_unbind_texture :: proc(material: ^Material) {
+	#partial switch &shader in material.shader {
+	case Texture_Shader:
+		texture_shader_unbind(&shader)
+		material.shader = Plain_Color_Shader{rl.BLACK}
+	}
+}
+
 // nearest-neighbor sampling with uv wrapping, so plane uvs in world
 // coordinates can be far from [0, 1].
 texture_sample :: proc(shader: Texture_Shader, uv: rl.Vector2) -> rl.Color {

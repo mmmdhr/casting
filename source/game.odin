@@ -36,15 +36,15 @@ Game_Memory :: struct {
 	run: bool,
 }
 
-RENDER_WIDTH :: 700
-RENDER_HEIGHT :: 700
+RENDER_WIDTH :: 1000
+RENDER_HEIGHT :: 1000
 BACKGROUND_COLOR :: rl.BLACK
 WINDOW_WIDTH :: 200
 WINDOW_HEIGHT :: 200
 TARGET_FPS :: 0
 
 CAMERA_ORIGIN :: rl.Vector3{5, -2.5, 0}
-CAMERA_ROTATION_DEGREES :: -50.0
+CAMERA_ROTATION_DEGREES :: -90.0
 FIELD_OF_VIEW_DEGREES :: 60.0
 SCREEN_PLANE_HALF_WIDTH :: 0.5
 
@@ -54,7 +54,7 @@ SPECULAR_LIGHT_CAP :: 30
 SPECULAR_INTENSITY_SCALE :: 0.1
 SHADOW_RAY_BIAS :: 0.00001
 REFLECTION_RAY_BIAS :: 0.0001
-MAX_REFLECTION_BOUNCES :: 1
+MAX_REFLECTION_BOUNCES :: 2
 
 
 g: ^Game_Memory
@@ -83,10 +83,20 @@ triangles := [?]Triangle {
 	{
 		{{0, 0, -1}, {0, 1, 1}, {0, 1, -1}},
 		{phong_exp = 100, reflectivity = 0, shader = Checkerboard_Shader{rl.MAGENTA, rl.GRAY, 4}},
+		{},
+		{},
+		{},
+		0,
+		0,
 	},
 	{
 		{{0, 1, 1}, {0, 0, -1}, {0, 0, 1}},
 		{phong_exp = 100, reflectivity = 0, shader = Checkerboard_Shader{rl.MAGENTA, rl.GRAY, 4}},
+		{},
+		{},
+		{},
+		0,
+		0,
 	},
 }
 
@@ -97,6 +107,7 @@ spheres := [?]Sphere {
 		1,
 		{0, 0, 0},
 		.ORTHOGRAPHIC,
+		{},
 	},
 	{
 		{0, 2.2, 0},
@@ -104,6 +115,7 @@ spheres := [?]Sphere {
 		1,
 		{0, 0, 0},
 		.ORTHOGRAPHIC,
+		{},
 	},
 	{
 		{0, 4.4, 0},
@@ -111,6 +123,7 @@ spheres := [?]Sphere {
 		1,
 		{0, 0, 0},
 		.EQUIRECTANGULAR,
+		{},
 	},
 }
 
@@ -121,6 +134,7 @@ cones := [?]Cone {
 		0.7,
 		1.5,
 		{0, 0, 0},
+		{},
 	},
 }
 
@@ -134,6 +148,7 @@ cubes := [?]Cube {
 		},
 		{1.4, 1.4, 1.4},
 		{15, 20, 0},
+		{},
 	},
 }
 
@@ -144,6 +159,8 @@ surfaces := [?]Surface {
 		{0, 0, -1},
 		{phong_exp = 10, reflectivity = 0.1, shader = Checkerboard_Shader{rl.BLACK, rl.WHITE, 1}},
 		{0, 0, 1},
+		{},
+		{},
 	},
 }
 
@@ -161,6 +178,7 @@ draw :: proc() {
 @(export)
 game_update :: proc() {
 	update()
+	progressive_render_update(g_screen_tex)
 	draw()
 
 	// Everything on tracking allocator is valid until end-of-frame.
@@ -200,8 +218,22 @@ game_should_run :: proc() -> bool {
 
 @(export)
 game_shutdown :: proc() {
-	rl.UnloadTexture(g_screen_tex)
+	game_release_module_resources()
 	free(g)
+}
+
+@(export)
+game_cleanup_hot_reload :: proc() {
+	game_release_module_resources()
+}
+
+game_release_module_resources :: proc() {
+	progressive_render_shutdown()
+	rl.UnloadTexture(g_screen_tex)
+	g_screen_tex = {}
+	for &sphere in spheres {
+		material_unbind_texture(&sphere.mat)
+	}
 }
 
 @(export)
@@ -235,10 +267,17 @@ game_hot_reloaded :: proc(old: rawptr) {
 	} else {
 		spheres[1].mat.shader = shader
 	}
+	compile_scene()
 	screen_plane := get_screen_plane(f32(RENDER_WIDTH) / f32(RENDER_HEIGHT), FIELD_OF_VIEW_DEGREES)
 	mem.zero_slice(g_screen_data[:])
-	draw_cast_rays(g_screen_data[:], screen_plane, RENDER_WIDTH, RENDER_HEIGHT, BACKGROUND_COLOR)
 	g_screen_tex = rl.LoadTextureFromImage(g_screen_img)
+	progressive_render_start(
+		g_screen_data[:],
+		screen_plane,
+		RENDER_WIDTH,
+		RENDER_HEIGHT,
+		BACKGROUND_COLOR,
+	)
 	// Here you can also set your own global variables. A good idea is to make
 	// your global variables into pointers that point to something inside `g`.
 }
