@@ -80,11 +80,18 @@ calculate_light_intensity :: proc(
 	if normal_dot_light <= 0 {
 		return
 	}
-	occluded := ray_occluded(
-		position + SHADOW_RAY_BIAS * to_light_dir,
-		to_light_dir,
-		shadow_limit,
-	)
+
+	shadow_origin := position + SHADOW_RAY_BIAS * isc.normal
+	if point, ok := light.(PointLight); ok {
+		to_light: rl.Vector3 = point - shadow_origin
+		shadow_limit = l.length(to_light)
+		if shadow_limit == 0 {
+			return
+		}
+		to_light_dir = to_light / shadow_limit
+	}
+
+	occluded := ray_occluded(shadow_origin, to_light_dir, shadow_limit)
 	if occluded {
 		diffuse_intensity = 0
 		specular_intensity = 0
@@ -92,9 +99,123 @@ calculate_light_intensity :: proc(
 	return specular_intensity, diffuse_intensity
 }
 
+// build both transfer tables before starting the render workers.
+srgb_decode: [256]f32
+srgb_encode: [4097]u8
+
+init_color_tables :: proc() {
+	for i in 0 ..< len(srgb_decode) {
+		s := f32(i) / 255
+		srgb_decode[i] = s / 12.92 if s <= 0.04045 else m.pow((s + 0.055) / 1.055, 2.4)
+	}
+
+	for i in 0 ..< len(srgb_encode) {
+		v := f32(i) / (len(srgb_encode) - 1)
+		s := 12.92 * v if v <= 0.0031308 else 1.055 * m.pow(v, 1.0 / 2.4) - 0.055
+		srgb_encode[i] = u8(s * 255 + 0.5)
+	}
+}
+
+linear_rgb :: proc(c: rl.Color) -> rl.Vector3 {
+	return {srgb_decode[c.r], srgb_decode[c.g], srgb_decode[c.b]}
+}
+
+// inverse of the face orientation in sample_skybox, before normalization.
+cube_direction :: proc(face: Cube_Face, u, v: f32) -> rl.Vector3 {
+	switch face {
+	case .PX: return {1, u, -v}
+	case .NX: return {-1, -u, -v}
+	case .PY: return {-u, 1, -v}
+	case .NY: return {u, -1, -v}
+	case .PZ: return {v, u, 1}
+	case .NZ: return {-v, u, -1}
+	}
+	unreachable()
+}
+
+compile_ambient_cube :: proc() {
+	init_color_tables()
+	floor: ^Surface
+	for i in 0 ..< len(surfaces) {
+		if surfaces[i].dir.z > 0 {
+			floor = &surfaces[i]
+			break
+		}
+	}
+
+	N :: 32
+	total, ground: [Cube_Face]f32
+	ambient_cube = {}
+	for face in Cube_Face {
+		for y in 0 ..< N {
+			for x in 0 ..< N {
+				uv := rl.Vector2{f32(x) + 0.5, f32(y) + 0.5} / N
+				d := cube_direction(face, 2 * uv.x - 1, 2 * uv.y - 1)
+				inv_length := 1 / l.length(d)
+				dir := d * inv_length
+				// the common texel area cancels when normalizing by total weight.
+				solid_angle := inv_length * inv_length * inv_length
+				color := linear_rgb(sample_skybox(dir, BACKGROUND_COLOR))
+				hits_floor := floor != nil && l.dot(dir, floor.dir) < 0
+
+				for axis in Cube_Face {
+					cosine := max(0, l.dot(dir, cube_direction(axis, 0, 0)))
+					weight := cosine * solid_angle
+					total[axis] += weight
+					if hits_floor {
+						ground[axis] += weight
+					} else {
+						ambient_cube[axis] += color * weight
+					}
+				}
+			}
+		}
+	}
+
+	for face in Cube_Face {
+		ambient_cube[face] /= total[face]
+	}
+
+	if floor == nil {
+		return
+	}
+
+	// one diffuse bounce from the ground, averaged over a unit uv square.
+	albedo := rl.Vector3{}
+	for y in 0 ..< N {
+		for x in 0 ..< N {
+			uv := rl.Vector2{f32(x) + 0.5, f32(y) + 0.5} / N
+			albedo += linear_rgb(material_color(floor.mat, uv))
+		}
+	}
+	albedo *= (1 - floor.mat.reflectivity) / (N * N)
+
+	normal := l.normalize(floor.dir)
+	incident := ambient_color(normal)
+	for light in lights {
+		if sun, ok := light.(DirectionalLight); ok {
+			cosine := max(0, l.dot(normal, euler_to_direction(sun.rotation)))
+			incident += linear_rgb(sun.col) * (sun.intensity * cosine / m.PI)
+		}
+	}
+
+	bounce := albedo * incident
+	for face in Cube_Face {
+		ambient_cube[face] += bounce * (ground[face] / total[face])
+	}
+}
+
+ambient_color :: proc(n: rl.Vector3) -> rl.Vector3 {
+	x := ambient_cube[.PX if n.x >= 0 else .NX]
+	y := ambient_cube[.PY if n.y >= 0 else .NY]
+	z := ambient_cube[.PZ if n.z >= 0 else .NZ]
+	weights := n * n
+	return x * weights.x + y * weights.y + z * weights.z
+}
+
 shade_pixel :: proc(isc: Intersection, mat: Material) -> (diffuse, specular: rl.Color) {
 	base_color := material_color(mat, isc.uv)
-	diffuse = shade_color(base_color, rl.WHITE, AMBIENT_LIGHT_INTENSITY)
+	illumination := ambient_color(isc.normal) * AMBIENT_LIGHT_SCALE
 	reflectivity := m.max(0, m.min(1, mat.reflectivity))
 	specular_tint := rl.Color {
 		u8(m.lerp(f32(base_color.r), 255, reflectivity)),
@@ -106,14 +227,18 @@ shade_pixel :: proc(isc: Intersection, mat: Material) -> (diffuse, specular: rl.
 	for light in lights {
 		specular_intensity, diffuse_intensity := calculate_light_intensity(isc, mat, light)
 		lightcol := get_light_col(light)
-		diffuse = add_color_saturating(
-			diffuse,
-			shade_color(base_color, lightcol, diffuse_intensity),
-		)
+		illumination += linear_rgb(lightcol) * diffuse_intensity
 		specular = add_color_saturating(
 			specular,
 			shade_color(specular_tint, lightcol, specular_intensity),
 		)
+	}
+
+	rgb := linear_rgb(base_color) * illumination
+	diffuse.a = base_color.a
+	for i in 0 ..< 3 {
+		index := int(clamp(rgb[i], 0, 1) * (len(srgb_encode) - 1) + 0.5)
+		diffuse[i] = srgb_encode[index]
 	}
 
 	return diffuse, specular

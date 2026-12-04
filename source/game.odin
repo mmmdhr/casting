@@ -36,25 +36,28 @@ Game_Memory :: struct {
 	run: bool,
 }
 
-RENDER_WIDTH :: 1000
-RENDER_HEIGHT :: 1000
+RENDER_WIDTH :: 1080
+RENDER_HEIGHT :: 1080
 BACKGROUND_COLOR :: rl.BLACK
 WINDOW_WIDTH :: 200
 WINDOW_HEIGHT :: 200
 TARGET_FPS :: 0
 
-CAMERA_ORIGIN :: rl.Vector3{5, -2.5, 0}
+CAMERA_ORIGIN :: rl.Vector3{10, -0.1, 0}
 CAMERA_ROTATION_DEGREES :: -90.0
 FIELD_OF_VIEW_DEGREES :: 60.0
 SCREEN_PLANE_HALF_WIDTH :: 0.5
 
 FOG_DENSITY :: 0.02
-AMBIENT_LIGHT_INTENSITY :: 0.35
+AMBIENT_LIGHT_SCALE :: 0.9
 SPECULAR_LIGHT_CAP :: 30
-SPECULAR_INTENSITY_SCALE :: 0.1
+SPECULAR_INTENSITY_SCALE :: 0.3
 SHADOW_RAY_BIAS :: 0.00001
 REFLECTION_RAY_BIAS :: 0.0001
-MAX_REFLECTION_BOUNCES :: 2
+MAX_REFLECTION_BOUNCES :: 3
+SCREEN_TILE_SIZE :: 16
+PRIMARY_CULLING :: true
+ADAPTIVE_THRESHOLD :: 2 // zero disables approximate sample reuse
 
 
 g: ^Game_Memory
@@ -76,49 +79,39 @@ update :: proc() {
 	}
 }
 
-EIGHT_BALL_TEXTURE_PATH :: "assets/8ball.png"
-SMILE_TEXTURE_PATH :: "assets/smile.png"
-SKY_DOME_TEXTURE_PATH :: "assets/dome.jpg"
-
-sky_dome_material: Material = {
-	phong_exp = 100,
-	reflectivity = 0,
-	shader = Texture_Shader{},
+SKYBOX_PATHS := [Cube_Face]cstring {
+	.PX = "assets/skybox/px.png",
+	.NX = "assets/skybox/nx.png",
+	.PY = "assets/skybox/py.png",
+	.NY = "assets/skybox/ny.png",
+	.PZ = "assets/skybox/pz.png",
+	.NZ = "assets/skybox/nz.png",
 }
-
-triangles := [?]Triangle {
-	{
-		{{0, 0, -1}, {0, 1, 1}, {0, 1, -1}},
-		{phong_exp = 100, reflectivity = 0, shader = Checkerboard_Shader{rl.MAGENTA, rl.GRAY, 4}},
-		{},
-		{},
-		{},
-		0,
-		0,
-	},
-	{
-		{{0, 1, 1}, {0, 0, -1}, {0, 0, 1}},
-		{phong_exp = 100, reflectivity = 0, shader = Checkerboard_Shader{rl.MAGENTA, rl.GRAY, 4}},
-		{},
-		{},
-		{},
-		0,
-		0,
-	},
+skybox: [Cube_Face]Material = {
+	// Any face can use Plain_Color_Shader instead of Texture_Shader.
+	.PX = {shader = Texture_Shader{}},
+	.NX = {shader = Texture_Shader{}},
+	.PY = {shader = Texture_Shader{}},
+	.NY = {shader = Texture_Shader{}},
+	.PZ = {shader = Texture_Shader{}},
+	.NZ = {shader = Texture_Shader{}},
 }
+ambient_cube: [Cube_Face]rl.Vector3
+
+triangles := [?]Triangle{{}}
 
 spheres := [?]Sphere {
 	{
 		{0, 0, 0},
-		{phong_exp = 100, reflectivity = 0, shader = Texture_Shader{}},
+		{phong_exp = 1000, reflectivity = 0.02, shader = Texture_Shader{}},
 		1,
-		{0, 0, 0},
+		{0, -20, -10},
 		.ORTHOGRAPHIC,
 		{},
 	},
 	{
 		{0, 2.2, 0},
-		{phong_exp = 100, reflectivity = 0, shader = Texture_Shader{}},
+		{phong_exp = 100, reflectivity = 0.02, shader = Texture_Shader{}},
 		1,
 		{0, 0, 0},
 		.ORTHOGRAPHIC,
@@ -126,10 +119,10 @@ spheres := [?]Sphere {
 	},
 	{
 		{0, 4.4, 0},
-		{phong_exp = 100, reflectivity = 0, shader = Checkerboard_Shader{rl.BLUE, rl.BLACK, 4}},
+		{phong_exp = 200, reflectivity = 0, shader = Texture_Shader{}},
 		1,
-		{0, 0, 0},
-		.EQUIRECTANGULAR,
+		{0, -10, 20},
+		.ORTHOGRAPHIC,
 		{},
 	},
 }
@@ -154,17 +147,17 @@ cubes := [?]Cube {
 			shader = Checkerboard_Shader{rl.GREEN, rl.DARKGREEN, 4},
 		},
 		{1.4, 1.4, 1.4},
-		{15, 20, 0},
+		{0, 0, -10},
 		{},
 	},
 }
 
-lights := [?]Light{DirectionalLight{{-20, -70, 0}, rl.WHITE, 1}}
+lights := [?]Light{DirectionalLight{{0, 46, 145}, rl.WHITE, 0.6}}
 
 surfaces := [?]Surface {
 	{
 		{0, 0, -1},
-		{phong_exp = 10, reflectivity = 0.1, shader = Checkerboard_Shader{rl.BLACK, rl.WHITE, 1}},
+		{phong_exp = 10, reflectivity = 0.2, shader = Checkerboard_Shader{rl.BLACK, rl.WHITE, 1}},
 		{0, 0, 1},
 		{},
 		{},
@@ -241,7 +234,10 @@ game_release_module_resources :: proc() {
 	for &sphere in spheres {
 		material_unbind_texture(&sphere.mat)
 	}
-	material_unbind_texture(&sky_dome_material)
+
+	for face in Cube_Face {
+		material_unbind_texture(&skybox[face])
+	}
 }
 
 @(export)
@@ -264,24 +260,28 @@ game_hot_reloaded :: proc(old: rawptr) {
 	g = (^Game_Memory)(old)
 	// bind the sphere textures on startup and after hot reload.
 	shader: Texture_Shader
-	if !texture_shader_bind(&shader, EIGHT_BALL_TEXTURE_PATH) {
-		log.errorf("could not load texture %s", EIGHT_BALL_TEXTURE_PATH)
-	} else {
-		spheres[0].mat.shader = shader
-	}
+	texture_shader_bind(&shader, "assets/8ball.png")
+	spheres[0].mat.shader = shader
+
 	shader = Texture_Shader{}
-	if !texture_shader_bind(&shader, SMILE_TEXTURE_PATH) {
-		log.errorf("could not load texture %s", SMILE_TEXTURE_PATH)
-	} else {
-		spheres[1].mat.shader = shader
-	}
+	texture_shader_bind(&shader, "assets/smile.png")
+	spheres[1].mat.shader = shader
+
 	shader = Texture_Shader{}
-	if !texture_shader_bind(&shader, SKY_DOME_TEXTURE_PATH) {
-		log.errorf("could not load texture %s", SKY_DOME_TEXTURE_PATH)
-	} else {
-		sky_dome_material.shader = shader
+	texture_shader_bind(&shader, "assets/ball.png")
+	spheres[2].mat.shader = shader
+
+	for face in Cube_Face {
+		#partial switch face_shader in skybox[face].shader {
+		case Texture_Shader:
+			if !material_bind_texture(&skybox[face], SKYBOX_PATHS[face]) {
+				log.errorf("could not load skybox face %s", SKYBOX_PATHS[face])
+			}
+		}
 	}
+
 	compile_scene()
+	compile_ambient_cube()
 	screen_plane := get_screen_plane(f32(RENDER_WIDTH) / f32(RENDER_HEIGHT), FIELD_OF_VIEW_DEGREES)
 	mem.zero_slice(g_screen_data[:])
 	g_screen_tex = rl.LoadTextureFromImage(g_screen_img)

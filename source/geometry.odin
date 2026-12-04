@@ -8,6 +8,7 @@ Intersection :: struct {
 	origin, dir, normal: rl.Vector3,
 	uv:                  rl.Vector2,
 	dist:                f32,
+	tangent, bitangent:  rl.Vector3,
 }
 
 NO_INTERSECTION :: Intersection {
@@ -17,41 +18,41 @@ NO_INTERSECTION :: Intersection {
 GameObject :: rl.Vector3
 
 Surface :: struct {
-	using _: GameObject,
-	mat:     Material,
-	dir:     rl.Vector3,
+	using _:            GameObject,
+	mat:                Material,
+	dir:                rl.Vector3,
 	tangent, bitangent: rl.Vector3,
 }
 
 Triangle :: struct {
-	pos: [3]rl.Vector3,
-	mat: Material,
-	edge_b, edge_c, normal: rl.Vector3,
+	pos:                          [3]rl.Vector3,
+	mat:                          Material,
+	edge_b, edge_c, normal:       rl.Vector3,
 	edge_b_length, edge_c_length: f32,
 }
 
 Cone :: struct {
-	using _: GameObject,
-	mat: Material,
-	radius, height: f32,
-	rotation: rl.Vector3,
+	using _:         GameObject,
+	mat:             Material,
+	radius, height:  f32,
+	rotation:        rl.Vector3,
 	rotation_matrix: l.Matrix3f32,
 }
 
 Cube :: struct {
-	using _: GameObject,
-	mat: Material,
-	size: rl.Vector3,
-	rotation: rl.Vector3,
+	using _:         GameObject,
+	mat:             Material,
+	size:            rl.Vector3,
+	rotation:        rl.Vector3,
 	rotation_matrix: l.Matrix3f32,
 }
 
 Sphere :: struct {
-	using _:       GameObject,
-	mat:           Material,
-	radius:        f32,
-	rotation:      rl.Vector3, // euler angles in degrees
-	uv_projection: Sphere_UV_Projection,
+	using _:         GameObject,
+	mat:             Material,
+	radius:          f32,
+	rotation:        rl.Vector3, // euler angles in degrees
+	uv_projection:   Sphere_UV_Projection,
 	rotation_matrix: l.Matrix3f32,
 }
 
@@ -102,17 +103,55 @@ world_to_local_vector :: proc(rotation_degrees, vector: rl.Vector3) -> rl.Vector
 
 equirectangular_uv :: proc(direction: rl.Vector3) -> rl.Vector2 {
 	normal := l.normalize(direction)
-	return rl.Vector2{
+	return rl.Vector2 {
 		0.5 + m.atan2(normal.y, normal.x) / (2 * m.PI),
 		m.acos(m.max(-1, m.min(1, normal.z))) / m.PI,
 	}
 }
 
+sphere_uv_basis :: proc(n: rl.Vector3, projection: Sphere_UV_Projection) -> (tangent, bitangent: rl.Vector3) {
+	u_gradient, v_gradient: rl.Vector3
+	switch projection {
+	case .ORTHOGRAPHIC:
+		u_gradient = rl.Vector3{0, 1, 0} - n.y * n
+		v_gradient = rl.Vector3{0, 0, -1} + n.z * n
+	case .EQUIRECTANGULAR:
+		radial := m.sqrt(n.x*n.x + n.y*n.y)
+		if radial > 1e-6 {
+			u_gradient = rl.Vector3{-n.y, n.x, 0}
+			v_gradient = rl.Vector3{n.z*n.x/radial, n.z*n.y/radial, -radial}
+		} else {
+			u_gradient = rl.Vector3{0, 1, 0}
+			v_gradient = rl.Vector3{0, 0, -1}
+		}
+	}
+
+	if l.length(u_gradient) <= 1e-6 {
+		reference := rl.Vector3{1, 0, 0}
+		if m.abs(n.x) > 0.9 {
+			reference = rl.Vector3{0, 1, 0}
+		}
+		u_gradient = reference - l.dot(reference, n) * n
+	}
+	tangent = l.normalize(u_gradient)
+	v_gradient -= l.dot(v_gradient, n) * n
+	v_gradient -= l.dot(v_gradient, tangent) * tangent
+	if l.length(v_gradient) <= 1e-6 {
+		v_gradient = l.cross(tangent, n)
+	}
+	bitangent = l.normalize(v_gradient)
+	return
+}
+
 compile_scene :: proc() {
-	for &sp in spheres {
+	// use explicit addresses: the debug dll can update copies in reference loops.
+	for i in 0 ..< len(spheres) {
+		sp := &spheres[i]
 		sp.rotation_matrix = euler_rotation_matrix(sp.rotation)
 	}
-	for &su in surfaces {
+
+	for i in 0 ..< len(surfaces) {
+		su := &surfaces[i]
 		normal := l.normalize(su.dir)
 		reference_axis := rl.Vector3{0, 0, 1}
 		if m.abs(normal.z) > 0.999 {
@@ -121,17 +160,23 @@ compile_scene :: proc() {
 		su.tangent = l.normalize(l.cross(reference_axis, normal))
 		su.bitangent = l.cross(normal, su.tangent)
 	}
-	for &tr in triangles {
+
+	for i in 0 ..< len(triangles) {
+		tr := &triangles[i]
 		tr.edge_b = tr.pos[1] - tr.pos[0]
 		tr.edge_c = tr.pos[2] - tr.pos[0]
 		tr.edge_b_length = l.length(tr.edge_b)
 		tr.edge_c_length = l.length(tr.edge_c)
 		tr.normal = l.normalize(l.cross(tr.edge_b, tr.edge_c))
 	}
-	for &co in cones {
+
+	for i in 0 ..< len(cones) {
+		co := &cones[i]
 		co.rotation_matrix = euler_rotation_matrix(co.rotation)
 	}
-	for &cu in cubes {
+
+	for i in 0 ..< len(cubes) {
+		cu := &cubes[i]
 		cu.rotation_matrix = euler_rotation_matrix(cu.rotation)
 	}
 }
@@ -155,7 +200,10 @@ ray_intersects_sphere :: proc(sphere: Sphere, origin, dir: rl.Vector3) -> Inters
 			case .EQUIRECTANGULAR:
 				uv = equirectangular_uv(local_normal)
 			}
-			result = Intersection{origin, dir, normal, uv, distance}
+			local_tangent, local_bitangent := sphere_uv_basis(local_normal, sphere.uv_projection)
+			tangent := l.matrix_mul_vector(sphere.rotation_matrix, local_tangent)
+			bitangent := l.matrix_mul_vector(sphere.rotation_matrix, local_bitangent)
+			result = Intersection{origin, dir, normal, uv, distance, tangent, bitangent}
 		}
 	}
 
@@ -177,9 +225,12 @@ ray_intersects_surface :: proc(surface: Surface, origin, dir: rl.Vector3) -> Int
 
 	normal := l.normalize(surface.dir)
 	relative_point := origin + dir * distance - surface
-	uv := rl.Vector2{l.dot(relative_point, surface.tangent), l.dot(relative_point, surface.bitangent)}
+	uv := rl.Vector2 {
+		l.dot(relative_point, surface.tangent),
+		l.dot(relative_point, surface.bitangent),
+	}
 
-	return Intersection{origin, dir, normal, uv, distance}
+	return Intersection{origin, dir, normal, uv, distance, surface.tangent, surface.bitangent}
 }
 
 matrix3_replace_column :: proc(base: l.Matrix3f32, column: int, values: [3]f32) -> l.Matrix3f32 {
@@ -228,7 +279,10 @@ ray_intersects_triangle :: proc(triangle: Triangle, origin, dir: rl.Vector3) -> 
 
 	normal := triangle.normal
 	uv := rl.Vector2{beta, gamma}
-	return Intersection{origin, dir, normal, uv, t}
+	tangent := l.normalize(triangle.edge_b)
+	bitangent := triangle.edge_c - l.dot(triangle.edge_c, tangent) * tangent
+	bitangent = l.normalize(bitangent)
+	return Intersection{origin, dir, normal, uv, t, tangent, bitangent}
 }
 
 ray_intersects_cone :: proc(cone: Cone, origin, dir: rl.Vector3) -> Intersection {
@@ -236,37 +290,40 @@ ray_intersects_cone :: proc(cone: Cone, origin, dir: rl.Vector3) -> Intersection
 		return NO_INTERSECTION
 	}
 
-	local_origin := l.matrix_mul_vector(l.transpose(cone.rotation_matrix), origin-cone)
+	local_origin := l.matrix_mul_vector(l.transpose(cone.rotation_matrix), origin - cone)
 	local_dir := l.matrix_mul_vector(l.transpose(cone.rotation_matrix), dir)
 	slope := cone.radius / cone.height
 	slope_squared := slope * slope
-	height_from_apex := cone.height - local_origin.z
 
-	a := local_dir.x*local_dir.x + local_dir.y*local_dir.y - slope_squared*local_dir.z*local_dir.z
-	b := 2 * (
-		local_origin.x*local_dir.x +
-		local_origin.y*local_dir.y +
-		slope_squared*height_from_apex*local_dir.z
-	)
-	c := local_origin.x*local_origin.x + local_origin.y*local_origin.y -
-	     slope_squared*height_from_apex*height_from_apex
+	// near the apex, cancellation in the discriminant can move the hit
+	// inside the cone by more than the shadow bias.
+	ox, oy := f64(local_origin.x), f64(local_origin.y)
+	dx, dy, dz := f64(local_dir.x), f64(local_dir.y), f64(local_dir.z)
+	h := f64(cone.height) - f64(local_origin.z)
+	k := f64(slope_squared)
+	a := dx * dx + dy * dy - k * dz * dz
+	b := 2 * (ox * dx + oy * dy + k * h * dz)
+	c := ox * ox + oy * oy - k * h * h
 
 	side_t: f32 = -1
 	if m.abs(a) <= 1e-8 {
 		if m.abs(b) > 1e-8 {
-			t := -c / b
-			z := local_origin.z + t*local_dir.z
+			t := f32(-c / b)
+			z := local_origin.z + t * local_dir.z
 			if t > 0 && z >= 0 && z <= cone.height {
 				side_t = t
 			}
 		}
 	} else {
-		discriminant := b*b - 4*a*c
+		discriminant := b * b - 4 * a * c
 		if discriminant >= 0 {
 			sqrt_discriminant := m.sqrt(discriminant)
-			roots := [2]f32{(-b - sqrt_discriminant) / (2 * a), (-b + sqrt_discriminant) / (2 * a)}
+			roots := [2]f32{
+				f32((-b - sqrt_discriminant) / (2 * a)),
+				f32((-b + sqrt_discriminant) / (2 * a)),
+			}
 			for t in roots {
-				z := local_origin.z + t*local_dir.z
+				z := local_origin.z + t * local_dir.z
 				if t > 0 && z >= 0 && z <= cone.height && (side_t < 0 || t < side_t) {
 					side_t = t
 				}
@@ -276,10 +333,18 @@ ray_intersects_cone :: proc(cone: Cone, origin, dir: rl.Vector3) -> Intersection
 
 	hit_t := side_t
 	local_normal: rl.Vector3
+	local_tangent, local_bitangent: rl.Vector3
 	uv: rl.Vector2
 	if side_t > 0 {
-		local_point := local_origin + side_t*local_dir
-		normal_candidate := rl.Vector3{
+		local_point := local_origin + side_t * local_dir
+		local_bitangent = rl.Vector3{0, 0, 1}
+		local_tangent = rl.Vector3{-local_point.y, local_point.x, 0}
+		if l.length(local_tangent) > 1e-8 {
+			local_tangent = l.normalize(local_tangent)
+		} else {
+			local_tangent = rl.Vector3{1, 0, 0}
+		}
+		normal_candidate := rl.Vector3 {
 			local_point.x,
 			local_point.y,
 			slope_squared * (cone.height - local_point.z),
@@ -289,7 +354,13 @@ ray_intersects_cone :: proc(cone: Cone, origin, dir: rl.Vector3) -> Intersection
 		} else {
 			local_normal = rl.Vector3{0, 0, 1}
 		}
-		uv = rl.Vector2{
+		local_bitangent = rl.Vector3{0, 0, 1} - local_normal.z * local_normal
+		if l.length(local_bitangent) > 1e-8 {
+			local_bitangent = l.normalize(local_bitangent)
+		} else {
+			local_bitangent = l.normalize(l.cross(local_normal, local_tangent))
+		}
+		uv = rl.Vector2 {
 			0.5 + m.atan2(local_point.y, local_point.x) / (2 * m.PI),
 			local_point.z / cone.height,
 		}
@@ -297,14 +368,17 @@ ray_intersects_cone :: proc(cone: Cone, origin, dir: rl.Vector3) -> Intersection
 
 	if local_dir.z != 0 {
 		cap_t := -local_origin.z / local_dir.z
-		cap_point := local_origin + cap_t*local_dir
-		if cap_t > 0 && cap_point.x*cap_point.x+cap_point.y*cap_point.y <= cone.radius*cone.radius &&
+		cap_point := local_origin + cap_t * local_dir
+		if cap_t > 0 &&
+		   cap_point.x * cap_point.x + cap_point.y * cap_point.y <= cone.radius * cone.radius &&
 		   (hit_t < 0 || cap_t < hit_t) {
 			hit_t = cap_t
 			local_normal = rl.Vector3{0, 0, -1}
-			uv = rl.Vector2{
-				0.5 + cap_point.x/(2*cone.radius),
-				0.5 + cap_point.y/(2*cone.radius),
+			local_tangent = rl.Vector3{1, 0, 0}
+			local_bitangent = rl.Vector3{0, 1, 0}
+			uv = rl.Vector2 {
+				0.5 + cap_point.x / (2 * cone.radius),
+				0.5 + cap_point.y / (2 * cone.radius),
 			}
 		}
 	}
@@ -314,7 +388,9 @@ ray_intersects_cone :: proc(cone: Cone, origin, dir: rl.Vector3) -> Intersection
 	}
 
 	world_normal := l.matrix_mul_vector(cone.rotation_matrix, local_normal)
-	return Intersection{origin, dir, world_normal, uv, hit_t}
+	tangent := l.matrix_mul_vector(cone.rotation_matrix, local_tangent)
+	bitangent := l.matrix_mul_vector(cone.rotation_matrix, local_bitangent)
+	return Intersection{origin, dir, world_normal, uv, hit_t, tangent, bitangent}
 }
 
 ray_intersects_cube :: proc(cube: Cube, origin, dir: rl.Vector3) -> Intersection {
@@ -322,7 +398,7 @@ ray_intersects_cube :: proc(cube: Cube, origin, dir: rl.Vector3) -> Intersection
 		return NO_INTERSECTION
 	}
 
-	local_origin := l.matrix_mul_vector(l.transpose(cube.rotation_matrix), origin-cube)
+	local_origin := l.matrix_mul_vector(l.transpose(cube.rotation_matrix), origin - cube)
 	local_dir := l.matrix_mul_vector(l.transpose(cube.rotation_matrix), dir)
 	half_size := cube.size / 2
 	t_min: f32 = -1e30
@@ -369,13 +445,18 @@ ray_intersects_cube :: proc(cube: Cube, origin, dir: rl.Vector3) -> Intersection
 	local_normal := rl.Vector3{}
 	local_normal[hit_axis] = hit_sign
 	uv := rl.Vector2{local_point.x / cube.size.x + 0.5, local_point.y / cube.size.y + 0.5}
+	local_tangent, local_bitangent := rl.Vector3{1, 0, 0}, rl.Vector3{0, 1, 0}
 	if hit_axis == 0 {
 		uv = rl.Vector2{local_point.y / cube.size.y + 0.5, local_point.z / cube.size.z + 0.5}
+		local_tangent, local_bitangent = rl.Vector3{0, 1, 0}, rl.Vector3{0, 0, 1}
 	} else if hit_axis == 1 {
 		uv = rl.Vector2{local_point.x / cube.size.x + 0.5, local_point.z / cube.size.z + 0.5}
+		local_bitangent = rl.Vector3{0, 0, 1}
 	}
 	world_normal := l.matrix_mul_vector(cube.rotation_matrix, local_normal)
-	return Intersection{origin, dir, world_normal, uv, hit_t}
+	tangent := l.matrix_mul_vector(cube.rotation_matrix, local_tangent)
+	bitangent := l.matrix_mul_vector(cube.rotation_matrix, local_bitangent)
+	return Intersection{origin, dir, world_normal, uv, hit_t, tangent, bitangent}
 }
 
 ray_intersects :: proc {
@@ -408,8 +489,20 @@ material_of :: proc(object: GameObjectPtr) -> Material {
 	return material
 }
 
+// a zero mask keeps the full scene for shadows and reflections.
+Cull_Mask :: struct {
+	sphere:   [len(spheres)]bool,
+	surface:  [len(surfaces)]bool,
+	triangle: [len(triangles)]bool,
+	cone:     [len(cones)]bool,
+	cube:     [len(cubes)]bool,
+}
+
+no_culling: Cull_Mask
+
 raycast_objects :: proc(
 	objects: []$T,
+	skip: []bool,
 	origin, dir: rl.Vector3,
 	limit: f32,
 	any_hit: bool,
@@ -420,7 +513,11 @@ raycast_objects :: proc(
 		return
 	}
 
-	for &object in objects {
+	for &object, i in objects {
+		if skip[i] {
+			continue
+		}
+
 		hit := ray_intersects(object, origin, dir)
 		if hit.dist < 0 {
 			continue
@@ -446,15 +543,47 @@ cast_ray :: proc(
 	origin, dir: rl.Vector3,
 	limit: f32,
 	any_hit := false,
-) -> (GameObjectPtr, Intersection) {
+	mask: ^Cull_Mask = nil,
+) -> (
+	GameObjectPtr,
+	Intersection,
+) {
 	nearest_ptr: GameObjectPtr = nil
 	nearest := NO_INTERSECTION
+	mask := mask if mask != nil else &no_culling
 
-	raycast_objects(spheres[:], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
-	raycast_objects(surfaces[:], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
-	raycast_objects(triangles[:], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
-	raycast_objects(cones[:], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
-	raycast_objects(cubes[:], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
+	raycast_objects(
+		spheres[:],
+		mask.sphere[:],
+		origin,
+		dir,
+		limit,
+		any_hit,
+		&nearest_ptr,
+		&nearest,
+	)
+	raycast_objects(
+		surfaces[:],
+		mask.surface[:],
+		origin,
+		dir,
+		limit,
+		any_hit,
+		&nearest_ptr,
+		&nearest,
+	)
+	raycast_objects(
+		triangles[:],
+		mask.triangle[:],
+		origin,
+		dir,
+		limit,
+		any_hit,
+		&nearest_ptr,
+		&nearest,
+	)
+	raycast_objects(cones[:], mask.cone[:], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
+	raycast_objects(cubes[:], mask.cube[:], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
 
 	if any_hit {
 		return nearest_ptr, nearest

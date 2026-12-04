@@ -1,9 +1,8 @@
 package game
 
 import m "core:math"
-import "core:c"
+import l "core:math/linalg"
 import rl "vendor:raylib"
-import stbi "vendor:stb/image"
 
 Plain_Color_Shader :: struct {
 	color: rl.Color,
@@ -15,8 +14,11 @@ Checkerboard_Shader :: struct {
 }
 
 Texture_Shader :: struct {
-	width, height: int,
-	data:          []rl.Color,
+	width, height:               int,
+	data:                        []rl.Color,
+	normal_width, normal_height: int,
+	normal_data:                 []rl.Color,
+	normal_strength:             f32,
 }
 
 Shader :: union {
@@ -50,53 +52,115 @@ material_color :: proc(mat: Material, uv: rl.Vector2) -> rl.Color {
 	return result
 }
 
-// The skydome is camera-centered; rays sample its sphere by direction only.
-sample_sky_dome :: proc(direction: rl.Vector3, fallback: rl.Color) -> rl.Color {
-	#partial switch shader in sky_dome_material.shader {
+Cube_Face :: enum { PX, NX, PY, NY, PZ, NZ }
+
+// z is up. the top and bottom faces meet +x at their bottom and top edges.
+sample_skybox :: proc(d: rl.Vector3, fallback: rl.Color) -> rl.Color {
+	ax, ay, az := abs(d.x), abs(d.y), abs(d.z)
+	face: Cube_Face
+	u, v: f32
+
+	if ax >= ay && ax >= az {
+		face = .PX if d.x > 0 else .NX
+		u, v = d.y / d.x, -d.z / ax
+	} else if ay >= az {
+		face = .PY if d.y > 0 else .NY
+		u, v = -d.x / d.y, -d.z / ay
+	} else {
+		face = .PZ if d.z > 0 else .NZ
+		u, v = d.y / az, d.x / d.z
+	}
+
+	mat := skybox[face]
+	#partial switch shader in mat.shader {
 	case Texture_Shader:
-		if shader.data != nil {
-			return material_color(sky_dome_material, equirectangular_uv(direction))
+		if shader.data == nil {
+			return fallback
 		}
 	}
-	return fallback
+	return material_color(mat, rl.Vector2{(u + 1) * 0.5, (v + 1) * 0.5})
 }
 
-// loads an image file with stb image, converts it to rgba pixels and
-// binds the result to the shader. any texture previously bound to the
-// shader is released first. returns false on a load failure.
+texture_load_rgba :: proc(path: cstring) -> (width, height: int, data: []rl.Color, ok: bool) {
+	image := rl.LoadImage(path)
+	if image.data == nil {
+		return
+	}
+	rl.ImageFormat(&image, .UNCOMPRESSED_R8G8B8A8)
+	defer rl.UnloadImage(image)
+	if image.data == nil || image.format != .UNCOMPRESSED_R8G8B8A8 {
+		return
+	}
+
+	width = int(image.width)
+	height = int(image.height)
+	if width <= 0 || height <= 0 {
+		return
+	}
+
+	pixels := cast([^]rl.Color)image.data
+	data = make([]rl.Color, width * height)
+	copy(data, pixels[:len(data)])
+	ok = true
+	return
+}
+
+// keep an owned rgba copy after releasing the decoded image.
 texture_shader_bind :: proc(shader: ^Texture_Shader, path: cstring) -> bool {
 	texture_shader_unbind(shader)
-
-	width, height, channels: c.int
-	raw := stbi.load(path, &width, &height, &channels, 4)
-	if raw == nil {
+	width, height, data, ok := texture_load_rgba(path)
+	if !ok {
 		return false
 	}
-	defer stbi.image_free(raw)
-
-	w := int(width)
-	h := int(height)
-	if w <= 0 || h <= 0 {
-		return false
-	}
-
-	data := make([]rl.Color, w * h)
-	for y in 0 ..< h {
-		for x in 0 ..< w {
-			i := (y * w + x) * 4
-			data[y*w + x] = rl.Color{raw[i], raw[i + 1], raw[i + 2], raw[i + 3]}
-		}
-	}
-
-	shader.width = w
-	shader.height = h
+	shader.width = width
+	shader.height = height
 	shader.data = data
+	return ok
+}
+
+// bind a tangent-space normal map after the base color texture.
+texture_shader_bind_normal_map :: proc(
+	shader: ^Texture_Shader,
+	path: cstring,
+	strength: f32 = 1,
+) -> bool {
+	delete(shader.normal_data)
+	shader.normal_width = 0
+	shader.normal_height = 0
+	shader.normal_strength = 0
+
+	width, height, data, ok := texture_load_rgba(path)
+	if !ok {
+		return false
+	}
+	shader.normal_width = width
+	shader.normal_height = height
+	shader.normal_data = data
+	shader.normal_strength = m.max(0, strength)
 	return true
+}
+
+material_bind_texture :: proc(material: ^Material, path: cstring) -> bool {
+	shader: Texture_Shader
+	if !texture_shader_bind(&shader, path) {
+		return false
+	}
+	material.shader = shader
+	return true
+}
+
+material_bind_normal_map :: proc(material: ^Material, path: cstring, strength: f32 = 1) -> bool {
+	#partial switch &shader in material.shader {
+	case Texture_Shader:
+		return texture_shader_bind_normal_map(&shader, path, strength)
+	}
+	return false
 }
 
 // detaches the texture from the shader and frees its pixel memory.
 texture_shader_unbind :: proc(shader: ^Texture_Shader) {
 	delete(shader.data)
+	delete(shader.normal_data)
 	shader^ = Texture_Shader{}
 }
 
@@ -108,15 +172,63 @@ material_unbind_texture :: proc(material: ^Material) {
 	}
 }
 
+sample_texture_normal :: proc(mat: Material, uv: rl.Vector2) -> rl.Vector3 {
+	result := rl.Vector3{0, 0, 1}
+	#partial switch shader in mat.shader {
+	case Texture_Shader:
+		if shader.normal_data == nil || shader.normal_strength <= 0 {
+			return result
+		}
+		normal := texture_sample_data(
+			shader.normal_data,
+			shader.normal_width,
+			shader.normal_height,
+			uv,
+		)
+		result = rl.Vector3{
+			(f32(normal.r) / 127.5 - 1) * shader.normal_strength,
+			(f32(normal.g) / 127.5 - 1) * shader.normal_strength,
+			f32(normal.b) / 127.5 - 1,
+		}
+		if l.length(result) > 1e-8 {
+			result = l.normalize(result)
+		} else {
+			result = rl.Vector3{0, 0, 1}
+		}
+	}
+	return result
+}
+
+apply_normal_map :: proc(isc: Intersection, mat: Material) -> Intersection {
+	normal_ts := sample_texture_normal(mat, isc.uv)
+	if normal_ts.z == 1 && normal_ts.x == 0 && normal_ts.y == 0 {
+		return isc
+	}
+
+	result := isc
+	world_normal :=
+		isc.tangent * normal_ts.x +
+		isc.bitangent * normal_ts.y +
+		isc.normal * normal_ts.z
+	if l.length(world_normal) > 1e-8 {
+		result.normal = l.normalize(world_normal)
+	}
+	return result
+}
+
 // nearest-neighbor sampling with uv wrapping, so plane uvs in world
 // coordinates can be far from [0, 1].
 texture_sample :: proc(shader: Texture_Shader, uv: rl.Vector2) -> rl.Color {
-	if shader.width <= 0 || shader.height <= 0 || shader.data == nil {
+	return texture_sample_data(shader.data, shader.width, shader.height, uv)
+}
+
+texture_sample_data :: proc(data: []rl.Color, width, height: int, uv: rl.Vector2) -> rl.Color {
+	if width <= 0 || height <= 0 || data == nil {
 		return rl.BLACK
 	}
 	u := uv.x - m.floor(uv.x)
 	v := uv.y - m.floor(uv.y)
-	x := m.min(shader.width - 1, int(u * f32(shader.width)))
-	y := m.min(shader.height - 1, int(v * f32(shader.height)))
-	return shader.data[y * shader.width + x]
+	x := m.min(width - 1, int(u * f32(width)))
+	y := m.min(height - 1, int(v * f32(height)))
+	return data[y * width + x]
 }

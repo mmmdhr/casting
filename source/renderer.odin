@@ -7,6 +7,10 @@ import "core:thread"
 import rl "vendor:raylib"
 
 RENDER_STRIP_SAMPLE_ROWS :: 4
+TILE_COLS :: (RENDER_WIDTH + SCREEN_TILE_SIZE - 1) / SCREEN_TILE_SIZE
+TILE_ROWS :: (RENDER_HEIGHT + SCREEN_TILE_SIZE - 1) / SCREEN_TILE_SIZE
+tile_masks: [TILE_ROWS][TILE_COLS]Cull_Mask
+grazing_tiles: [TILE_ROWS][TILE_COLS]bool
 
 Progressive_Render_Job :: struct {
 	pixels:                             []rl.Color,
@@ -38,17 +42,88 @@ g_render_grid_index: int
 g_render_grids: [dynamic]int
 g_render_tasks: [dynamic]Render_Tile_Task
 
+// test bounds against the four inward-facing planes of each screen tile.
+// unlike projecting corners, this also handles objects crossing the camera plane.
+build_tile_masks :: proc(job: ^Progressive_Render_Job) {
+	depth := job.screen_plane.y
+	for ty in 0 ..< (job.height + SCREEN_TILE_SIZE - 1) / SCREEN_TILE_SIZE {
+		top := job.screen_z[ty * SCREEN_TILE_SIZE]
+		bottom := job.screen_z[min((ty + 1) * SCREEN_TILE_SIZE, job.height) - 1]
+		for tx in 0 ..< (job.width + SCREEN_TILE_SIZE - 1) / SCREEN_TILE_SIZE {
+			left := job.screen_x[tx * SCREEN_TILE_SIZE]
+			right := job.screen_x[min((tx + 1) * SCREEN_TILE_SIZE, job.width) - 1]
+			mask := &tile_masks[ty][tx]
+			mask^ = {}
+			grazing_tiles[ty][tx] = false
+			planes := [4]rl.Vector3 {
+				{depth, -left, 0},
+				{-depth, right, 0},
+				{0, -bottom, depth},
+				{0, top, -depth},
+			}
+
+			for plane in planes {
+				n := l.normalize(plane * job.camera_rotation)
+				for sp, i in spheres {
+					if l.dot(n, sp - CAMERA_ORIGIN) < -sp.radius - 1e-5 {
+						mask.sphere[i] = true
+					}
+				}
+
+				for tr, i in triangles {
+					if l.dot(n, tr.pos[0] - CAMERA_ORIGIN) < -1e-5 &&
+					   l.dot(n, tr.pos[1] - CAMERA_ORIGIN) < -1e-5 &&
+					   l.dot(n, tr.pos[2] - CAMERA_ORIGIN) < -1e-5 {
+						mask.triangle[i] = true
+					}
+				}
+
+				for cu, i in cubes {
+					local := l.matrix_mul_vector(l.transpose(cu.rotation_matrix), n)
+					extent :=
+						l.dot(rl.Vector3{abs(local.x), abs(local.y), abs(local.z)}, cu.size) / 2
+					if l.dot(n, cu - CAMERA_ORIGIN) < -extent - 1e-5 {
+						mask.cube[i] = true
+					}
+				}
+
+				for co, i in cones {
+					local := l.matrix_mul_vector(l.transpose(co.rotation_matrix), n)
+					base := co.radius * m.sqrt(local.x * local.x + local.y * local.y)
+					if l.dot(n, co - CAMERA_ORIGIN) < -max(base, co.height * local.z) - 1e-5 {
+						mask.cone[i] = true
+					}
+				}
+			}
+
+			// a plane is unreachable if all corner rays point away from it.
+			for su, i in surfaces {
+				offset := l.dot(su - CAMERA_ORIGIN, su.dir)
+				n := l.matrix_mul_vector(job.camera_rotation, su.dir)
+				if offset < 0 {
+					n = -n
+				}
+				best := max(left * n.x, right * n.x) + depth * n.y + max(top * n.z, bottom * n.z)
+				mask.surface[i] = best < -1e-5
+
+				// distant checks can alias
+			}
+		}
+	}
+}
+
 render_color_at :: proc(
 	screen_plane: rl.Vector4,
 	screen_x, screen_z: f32,
 	camera_rotation: l.Matrix3f32,
 	background: rl.Color,
+	mask: ^Cull_Mask,
 ) -> rl.Color {
 	ray_dir := l.normalize(rl.Vector3{screen_x, screen_plane.y, screen_z})
 	ray_dir *= camera_rotation
-	pixel_color, first_hit_distance := trace_ray(CAMERA_ORIGIN, ray_dir, background)
+	pixel_color, first_hit_distance := trace_ray(CAMERA_ORIGIN, ray_dir, background, mask)
 	if first_hit_distance >= 0 {
-		fog_color := sample_sky_dome(ray_dir, background)
+		fog_color := sample_skybox(ray_dir, background)
 		pixel_color = fog(first_hit_distance, pixel_color, fog_color)
 	}
 	return pixel_color
@@ -121,26 +196,71 @@ extend_nested_samples :: proc(
 	sample_count^ = count
 }
 
-render_tile_task :: proc(task: thread.Task) {
-	tile := cast(^Render_Tile_Task)task.data
-	job := tile.job
+// only read exact samples from the completed grid. these pixels are never
+// written by another strip during the final pass.
+reuse_sample :: proc(job: ^Progressive_Render_Job, x, y: int) -> (rl.Color, bool) {
+	dx := int(job.new_sample_x[x])
+	dy := int(job.new_sample_y[y])
+	if x < dx ||
+	   y < dy ||
+	   x + dx >= job.width ||
+	   y + dy >= job.height ||
+	   job.new_sample_x[x - dx] ||
+	   job.new_sample_x[x + dx] ||
+	   job.new_sample_y[y - dy] ||
+	   job.new_sample_y[y + dy] {
+		return {}, false
+	}
+
+	a := job.pixels[(y - dy) * job.width + x - dx]
+	b := job.pixels[(y - dy) * job.width + x + dx]
+	c := job.pixels[(y + dy) * job.width + x - dx]
+	d := job.pixels[(y + dy) * job.width + x + dx]
+	result := rl.WHITE
+	for i in 0 ..< 3 {
+		if max(a[i], b[i], c[i], d[i]) - min(a[i], b[i], c[i], d[i]) > ADAPTIVE_THRESHOLD {
+			return {}, false
+		}
+		result[i] = u8((int(a[i]) + int(b[i]) + int(c[i]) + int(d[i]) + 2) / 4)
+	}
+	return result, true
+}
+
+render_rows :: proc(job: ^Progressive_Render_Job, start, end: int) {
 	samples_y := job.sample_y[:job.sample_y_count]
 	samples_x := job.sample_x[:job.sample_x_count]
-	for sy in tile.y0 ..< tile.y1 {
+	final := len(samples_x) == job.width && len(samples_y) == job.height
+	for sy in start ..< end {
 		y0, y1 := sample_cell_bounds(samples_y, sy, job.height)
 		pixel_y := samples_y[sy]
 		for sx in 0 ..< job.sample_x_count {
 			if !job.new_sample_x[sx] && !job.new_sample_y[sy] {
 				continue
 			}
+
+			if ADAPTIVE_THRESHOLD > 0 &&
+			   final &&
+			   !grazing_tiles[sy / SCREEN_TILE_SIZE][sx / SCREEN_TILE_SIZE] {
+				if color, ok := reuse_sample(job, sx, sy); ok {
+					job.pixels[sy * job.width + sx] = color
+					continue
+				}
+			}
+
 			x0, x1 := sample_cell_bounds(samples_x, sx, job.width)
 			pixel_x := samples_x[sx]
+			mask := &no_culling
+			when PRIMARY_CULLING {
+				mask = &tile_masks[pixel_y / SCREEN_TILE_SIZE][pixel_x / SCREEN_TILE_SIZE]
+			}
+
 			color := render_color_at(
 				job.screen_plane,
 				job.screen_x[pixel_x],
 				job.screen_z[pixel_y],
 				job.camera_rotation,
 				job.background,
+				mask,
 			)
 			for py in y0 ..< y1 {
 				for px in x0 ..< x1 {
@@ -149,6 +269,11 @@ render_tile_task :: proc(task: thread.Task) {
 			}
 		}
 	}
+}
+
+render_tile_task :: proc(task: thread.Task) {
+	tile := cast(^Render_Tile_Task)task.data
+	render_rows(tile.job, tile.y0, tile.y1)
 }
 
 dispatch_render_grid :: proc(grid: int) {
@@ -168,6 +293,11 @@ dispatch_render_grid :: proc(grid: int) {
 		grid_y,
 		g_render_job.height,
 	)
+	when ODIN_OS == .JS {
+		render_rows(&g_render_job, 0, grid_y)
+		return
+	}
+
 	clear(&g_render_tasks)
 	for y := 0; y < grid_y; y += RENDER_STRIP_SAMPLE_ROWS {
 		append(
@@ -201,6 +331,11 @@ build_render_grids :: proc(max_resolution: int) {
 	}
 }
 
+render_worker_count :: proc() -> int {
+	_, logical_cores, ok := info.cpu_core_count()
+	return 1 if !ok else max(1, logical_cores - 1)
+}
+
 progressive_render_start :: proc(
 	pixels: []rl.Color,
 	screen_plane: rl.Vector4,
@@ -231,18 +366,23 @@ progressive_render_start :: proc(
 		g_render_job.screen_z[y] = ray_origin_z - step_z * f32(y)
 	}
 	g_render_grid_index = 0
+	when PRIMARY_CULLING || ADAPTIVE_THRESHOLD > 0 {
+		build_tile_masks(&g_render_job)
+	}
+
 	build_render_grids(max(width, height))
 	when ODIN_OS != .JS {
 		if !g_render_pool_started {
-			_, logical_cores, ok := info.cpu_core_count()
-			worker_count := 1 if !ok else max(1, logical_cores - 1)
-			thread.pool_init(&g_render_pool, context.allocator, worker_count)
+			thread.pool_init(&g_render_pool, context.allocator, render_worker_count())
 			thread.pool_start(&g_render_pool)
 			g_render_pool_started = true
 		}
 		dispatch_render_grid(g_render_grids[g_render_grid_index])
 	} else {
-		draw_cast_rays(pixels, screen_plane, width, height, background)
+		for grid in g_render_grids {
+			dispatch_render_grid(grid)
+		}
+		rl.UpdateTexture(g_screen_tex, rawptr(&pixels[0]))
 		g_render_job.active = false
 	}
 }
@@ -362,6 +502,7 @@ add_color_scaled :: proc(base, color: rl.Color, scale: f32) -> rl.Color {
 trace_ray :: proc(
 	origin, dir: rl.Vector3,
 	background: rl.Color,
+	primary_mask: ^Cull_Mask,
 ) -> (
 	color: rl.Color,
 	first_hit_distance: f32,
@@ -373,10 +514,11 @@ trace_ray :: proc(
 	reflection_weight: f32 = 1
 
 	for bounce in 0 ..< MAX_REFLECTION_BOUNCES {
-		go, isc := cast_ray(ray_origin, ray_dir, -1)
+		mask := primary_mask if bounce == 0 else &no_culling
+		go, isc := cast_ray(ray_origin, ray_dir, -1, mask = mask)
 
 		if isc.dist < 0 {
-			sky_color := sample_sky_dome(ray_dir, background)
+			sky_color := sample_skybox(ray_dir, background)
 			color = add_color_scaled(color, sky_color, reflection_weight)
 			break
 		}
@@ -386,6 +528,7 @@ trace_ray :: proc(
 		}
 
 		mat := material_of(go)
+		isc = apply_normal_map(isc, mat)
 		diffuse, specular := shade_pixel(isc, mat)
 		color = add_color_scaled(color, specular, reflection_weight)
 		reflectivity := m.max(0, m.min(1, mat.reflectivity))
@@ -403,38 +546,3 @@ trace_ray :: proc(
 
 	return
 }
-
-draw_cast_rays :: proc(
-	pixels: []rl.Color,
-	screen_plane: rl.Vector4,
-	width, height: int,
-	background: rl.Color,
-) {
-	step_x := 1.0 / f32(width)
-	step_z := 2 * screen_plane.z / f32(height)
-	camera_rotation := l.matrix3_rotate(
-		f32(m.to_radians(CAMERA_ROTATION_DEGREES)),
-		rl.Vector3{0, 0, 1},
-	)
-	ray_origin_x := screen_plane.x - step_x * 0.5
-	ray_origin_z := screen_plane.z - step_z * 0.5
-
-	for sy in 0 ..< height {
-		ray_z := ray_origin_z - step_z * f32(sy)
-		ray_x := ray_origin_x
-		for sx in 0 ..< width {
-			ray_dir := l.normalize(rl.Vector3{ray_x, screen_plane.y, ray_z})
-			ray_dir *= camera_rotation
-
-			pixel_color, first_bounce_distance := trace_ray(CAMERA_ORIGIN, ray_dir, background)
-			if first_bounce_distance >= 0 {
-				pixel_color = fog(first_bounce_distance, pixel_color, background)
-			}
-			pixels[sy * width + sx] = pixel_color
-			ray_x += step_x
-		}
-	}
-}
-
-// TODO: cubemapped sky
-// TODO: sky ambient lighting
