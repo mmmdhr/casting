@@ -104,26 +104,26 @@ triangles := [?]Triangle{{}}
 
 spheres := [?]Sphere {
 	{
-		{0, 0, 0},
+		{0, 0, -0.16},
 		{phong_exp = 1000, reflectivity = 0.02, shader = Texture_Shader{}},
 		1,
-		{0, -20, -10},
+		{8, -16, -10},
 		.ORTHOGRAPHIC,
 		{},
 	},
 	{
-		{0, 2.2, 0},
+		{0, 2.2, -0.34},
 		{phong_exp = 100, reflectivity = 0.02, shader = Texture_Shader{}},
 		1,
-		{0, 0, 0},
+		{-7, 5, 12},
 		.ORTHOGRAPHIC,
 		{},
 	},
 	{
-		{0, 4.4, 0},
+		{0, 4.4, -0.48},
 		{phong_exp = 200, reflectivity = 0, shader = Texture_Shader{}},
 		1,
-		{0, -10, 20},
+		{10, -4, 25},
 		.ORTHOGRAPHIC,
 		{},
 	},
@@ -131,25 +131,25 @@ spheres := [?]Sphere {
 
 cones := [?]Cone {
 	{
-		{0, -2, -1},
+		{0, -2, -1.12},
 		{phong_exp = 60, reflectivity = 0, shader = Checkerboard_Shader{rl.ORANGE, rl.BROWN, 6}},
 		0.7,
 		1.5,
-		{0, 0, 0},
+		{8, -12, 0},
 		{},
 	},
 }
 
 cubes := [?]Cube {
 	{
-		{0, -4, -0.3},
+		{0, -4, -0.48},
 		{
 			phong_exp = 60,
 			reflectivity = 0,
 			shader = Checkerboard_Shader{rl.GREEN, rl.DARKGREEN, 4},
 		},
 		{1.4, 1.4, 1.4},
-		{0, 0, -10},
+		{-6, 9, -10},
 		{},
 	},
 }
