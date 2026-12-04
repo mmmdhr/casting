@@ -54,7 +54,7 @@ SPECULAR_LIGHT_CAP :: 30
 SPECULAR_INTENSITY_SCALE :: 0.1
 SHADOW_RAY_BIAS :: 0.00001
 REFLECTION_RAY_BIAS :: 0.0001
-MAX_REFLECTION_BOUNCES :: 3
+MAX_REFLECTION_BOUNCES :: 1
 
 
 g: ^Game_Memory
@@ -76,7 +76,8 @@ update :: proc() {
 	}
 }
 
-TEXTURE_PATH :: "assets/ball.png"
+EIGHT_BALL_TEXTURE_PATH :: "assets/8ball.png"
+SMILE_TEXTURE_PATH :: "assets/smile.png"
 
 triangles := [?]Triangle {
 	{
@@ -90,16 +91,16 @@ triangles := [?]Triangle {
 }
 
 spheres := [?]Sphere {
-	// {
-	// 	{0, 0, 1},
-	// 	{phong_exp = 200, reflectivity = 0, shader = Texture_Shader{}},
-	// 	1,
-	// 	{0, -30, -10},
-	// 	.ORTHOGRAPHIC,
-	// },
+	{
+		{0, 0, 0},
+		{phong_exp = 100, reflectivity = 0, shader = Texture_Shader{}},
+		1,
+		{0, 0, 0},
+		.ORTHOGRAPHIC,
+	},
 	{
 		{0, 2.2, 0},
-		{phong_exp = 100, reflectivity = 0.9, shader = Plain_Color_Shader{rl.BLACK}},
+		{phong_exp = 100, reflectivity = 0, shader = Texture_Shader{}},
 		1,
 		{0, 0, 0},
 		.ORTHOGRAPHIC,
@@ -110,6 +111,29 @@ spheres := [?]Sphere {
 		1,
 		{0, 0, 0},
 		.EQUIRECTANGULAR,
+	},
+}
+
+cones := [?]Cone {
+	{
+		{0, -2, -1},
+		{phong_exp = 60, reflectivity = 0, shader = Checkerboard_Shader{rl.ORANGE, rl.BROWN, 6}},
+		0.7,
+		1.5,
+		{0, 0, 0},
+	},
+}
+
+cubes := [?]Cube {
+	{
+		{0, -4, -0.3},
+		{
+			phong_exp = 60,
+			reflectivity = 0,
+			shader = Checkerboard_Shader{rl.GREEN, rl.DARKGREEN, 4},
+		},
+		{1.4, 1.4, 1.4},
+		{15, 20, 0},
 	},
 }
 
@@ -198,12 +222,18 @@ game_memory_size :: proc() -> int {
 @(export)
 game_hot_reloaded :: proc(old: rawptr) {
 	g = (^Game_Memory)(old)
-	// bind the texture to the first sphere; this runs on startup too.
+	// bind the sphere textures on startup and after hot reload.
 	shader: Texture_Shader
-	if !texture_shader_bind(&shader, TEXTURE_PATH) {
-		log.errorf("could not load texture %s", TEXTURE_PATH)
+	if !texture_shader_bind(&shader, EIGHT_BALL_TEXTURE_PATH) {
+		log.errorf("could not load texture %s", EIGHT_BALL_TEXTURE_PATH)
 	} else {
 		spheres[0].mat.shader = shader
+	}
+	shader = Texture_Shader{}
+	if !texture_shader_bind(&shader, SMILE_TEXTURE_PATH) {
+		log.errorf("could not load texture %s", SMILE_TEXTURE_PATH)
+	} else {
+		spheres[1].mat.shader = shader
 	}
 	screen_plane := get_screen_plane(f32(RENDER_WIDTH) / f32(RENDER_HEIGHT), FIELD_OF_VIEW_DEGREES)
 	mem.zero_slice(g_screen_data[:])
