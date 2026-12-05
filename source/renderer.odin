@@ -1,60 +1,115 @@
 package game
 
+import "core:fmt"
 import m "core:math"
 import l "core:math/linalg"
 import "core:sys/info"
-import "core:thread"
 import rl "vendor:raylib"
 
-RENDER_STRIP_SAMPLE_ROWS :: 4
-TILE_COLS :: (RENDER_WIDTH + SCREEN_TILE_SIZE - 1) / SCREEN_TILE_SIZE
-TILE_ROWS :: (RENDER_HEIGHT + SCREEN_TILE_SIZE - 1) / SCREEN_TILE_SIZE
-tile_masks: [TILE_ROWS][TILE_COLS]Cull_Mask
-grazing_tiles: [TILE_ROWS][TILE_COLS]bool
+RENDER_ROW_BLOCK :: 4
+RENDER_PREVIEW_MAX_DIMENSION :: 16
 
-Progressive_Render_Job :: struct {
-	pixels:                             []rl.Color,
-	screen_plane:                       rl.Vector4,
-	camera_rotation:                    l.Matrix3f32,
-	width, height:                      int,
-	background:                         rl.Color,
-	sample_x:                           [RENDER_WIDTH]int,
-	sample_y:                           [RENDER_HEIGHT]int,
-	new_sample_x:                       [RENDER_WIDTH]bool,
-	new_sample_y:                       [RENDER_HEIGHT]bool,
-	screen_x:                           [RENDER_WIDTH]f32,
-	screen_z:                           [RENDER_HEIGHT]f32,
-	sample_x_count, sample_y_count:     int,
-	stage_task_count, stage_done_count: int,
-	active:                             bool,
+// the tile list uses the tile size and the render size of the current job.
+// it grows and shrinks only when a job starts from the main thread.
+tile_masks: [][]Cull_Mask
+
+// one pyramid stage. the last stage is the full size.
+Render_Stage :: struct {
+	width, height: int,
 }
 
-Render_Tile_Task :: struct {
-	job:    ^Progressive_Render_Job,
-	y0, y1: int,
-	ready:  bool,
+Progressive_Render_Job :: struct {
+	pixels:          []rl.Color,
+	stages:          [dynamic]Render_Stage,
+	screen_plane:    rl.Vector4,
+	camera_rotation: l.Matrix3f32,
+	screen_x:        []f32,
+	screen_z:        []f32,
+	width, height:   int,
+	tile_size:       int,
+	stage_index:     int,
+	background:      rl.Color,
+	primary_culling: bool,
+	target_is_shown: bool,
+	active:          bool,
 }
 
 g_render_job: Progressive_Render_Job
-g_render_pool: thread.Pool
-g_render_pool_started: bool
-g_render_grid_index: int
-g_render_grids: [dynamic]int
-g_render_tasks: [dynamic]Render_Tile_Task
+g_render_restart_requested: bool
+g_render_cancelled: bool
+g_render_completed: bool
+g_render_stage_in_flight: bool
+
+// the size of the preview rect that is valid in the shown texture now.
+// zero means the whole shown texture is valid. a preview publish writes
+// only its rect. draw scales that rect to the viewport rect.
+g_render_preview_width: int
+g_render_preview_height: int
+
+// the page calls this before main_start to select the render mode. it
+// only writes the one flag, so it needs no context yet.
+@(export)
+web_set_progressive_render :: proc "c" (enabled: int) {
+	render_settings.progressive_render = enabled != 0
+}
+
+free_tile_lists :: proc() {
+	for tile_row in tile_masks {
+		delete(tile_row)
+	}
+
+	delete(tile_masks)
+	tile_masks = nil
+}
+
+ensure_tile_lists :: proc(tile_row_count, tile_column_count: int) {
+	if len(tile_masks) == tile_row_count &&
+	   tile_row_count > 0 &&
+	   len(tile_masks[0]) == tile_column_count {
+		return
+	}
+
+	if tile_row_count == 0 && len(tile_masks) == 0 {
+		return
+	}
+
+	free_tile_lists()
+	tile_masks = make([][]Cull_Mask, tile_row_count)
+	for tile_row_index in 0 ..< tile_row_count {
+		tile_masks[tile_row_index] = make([]Cull_Mask, tile_column_count)
+	}
+}
+
+job_tile_mask :: proc(job: ^Progressive_Render_Job, pixel_x, pixel_y: int) -> ^Cull_Mask {
+	tile_size := max(1, job.tile_size)
+	tile_column := pixel_x / tile_size
+	tile_row := pixel_y / tile_size
+	if tile_row < 0 ||
+	   tile_row >= len(tile_masks) ||
+	   tile_column < 0 ||
+	   tile_column >= len(tile_masks[tile_row]) {
+		return &no_culling
+	}
+
+	return &tile_masks[tile_row][tile_column]
+}
 
 // test bounds against the four inward-facing planes of each screen tile.
 // unlike projecting corners, this also handles objects crossing the camera plane.
 build_tile_masks :: proc(job: ^Progressive_Render_Job) {
 	depth := job.screen_plane.y
-	for ty in 0 ..< (job.height + SCREEN_TILE_SIZE - 1) / SCREEN_TILE_SIZE {
-		top := job.screen_z[ty * SCREEN_TILE_SIZE]
-		bottom := job.screen_z[min((ty + 1) * SCREEN_TILE_SIZE, job.height) - 1]
-		for tx in 0 ..< (job.width + SCREEN_TILE_SIZE - 1) / SCREEN_TILE_SIZE {
-			left := job.screen_x[tx * SCREEN_TILE_SIZE]
-			right := job.screen_x[min((tx + 1) * SCREEN_TILE_SIZE, job.width) - 1]
+	tile_size := max(1, job.tile_size)
+	tile_row_count := (job.height + tile_size - 1) / tile_size
+	tile_column_count := (job.width + tile_size - 1) / tile_size
+	ensure_tile_lists(tile_row_count, tile_column_count)
+	for ty in 0 ..< (job.height + tile_size - 1) / tile_size {
+		top := job.screen_z[ty * tile_size]
+		bottom := job.screen_z[min((ty + 1) * tile_size, job.height) - 1]
+		for tx in 0 ..< (job.width + tile_size - 1) / tile_size {
+			left := job.screen_x[tx * tile_size]
+			right := job.screen_x[min((tx + 1) * tile_size, job.width) - 1]
 			mask := &tile_masks[ty][tx]
 			mask^ = {}
-			grazing_tiles[ty][tx] = false
 			planes := [4]rl.Vector3 {
 				{depth, -left, 0},
 				{-depth, right, 0},
@@ -65,15 +120,15 @@ build_tile_masks :: proc(job: ^Progressive_Render_Job) {
 			for plane in planes {
 				n := l.normalize(plane * job.camera_rotation)
 				for sp, i in spheres {
-					if l.dot(n, sp - CAMERA_ORIGIN) < -sp.radius - 1e-5 {
+					if l.dot(n, sp - render_settings.camera_origin) < -sp.radius - 1e-5 {
 						mask.sphere[i] = true
 					}
 				}
 
 				for tr, i in triangles {
-					if l.dot(n, tr.pos[0] - CAMERA_ORIGIN) < -1e-5 &&
-					   l.dot(n, tr.pos[1] - CAMERA_ORIGIN) < -1e-5 &&
-					   l.dot(n, tr.pos[2] - CAMERA_ORIGIN) < -1e-5 {
+					if l.dot(n, tr.pos[0] - render_settings.camera_origin) < -1e-5 &&
+					   l.dot(n, tr.pos[1] - render_settings.camera_origin) < -1e-5 &&
+					   l.dot(n, tr.pos[2] - render_settings.camera_origin) < -1e-5 {
 						mask.triangle[i] = true
 					}
 				}
@@ -82,7 +137,7 @@ build_tile_masks :: proc(job: ^Progressive_Render_Job) {
 					local := l.matrix_mul_vector(l.transpose(cu.rotation_matrix), n)
 					extent :=
 						l.dot(rl.Vector3{abs(local.x), abs(local.y), abs(local.z)}, cu.size) / 2
-					if l.dot(n, cu - CAMERA_ORIGIN) < -extent - 1e-5 {
+					if l.dot(n, cu - render_settings.camera_origin) < -extent - 1e-5 {
 						mask.cube[i] = true
 					}
 				}
@@ -90,7 +145,7 @@ build_tile_masks :: proc(job: ^Progressive_Render_Job) {
 				for co, i in cones {
 					local := l.matrix_mul_vector(l.transpose(co.rotation_matrix), n)
 					base := co.radius * m.sqrt(local.x * local.x + local.y * local.y)
-					if l.dot(n, co - CAMERA_ORIGIN) < -max(base, co.height * local.z) - 1e-5 {
+					if l.dot(n, co - render_settings.camera_origin) < -max(base, co.height * local.z) - 1e-5 {
 						mask.cone[i] = true
 					}
 				}
@@ -98,7 +153,7 @@ build_tile_masks :: proc(job: ^Progressive_Render_Job) {
 
 			// a plane is unreachable if all corner rays point away from it.
 			for su, i in surfaces {
-				offset := l.dot(su - CAMERA_ORIGIN, su.dir)
+				offset := l.dot(su - render_settings.camera_origin, su.dir)
 				n := l.matrix_mul_vector(job.camera_rotation, su.dir)
 				if offset < 0 {
 					n = -n
@@ -121,7 +176,7 @@ render_color_at :: proc(
 ) -> rl.Color {
 	ray_dir := l.normalize(rl.Vector3{screen_x, screen_plane.y, screen_z})
 	ray_dir *= camera_rotation
-	pixel_color, first_hit_distance := trace_ray(CAMERA_ORIGIN, ray_dir, background, mask)
+	pixel_color, first_hit_distance := trace_ray(render_settings.camera_origin, ray_dir, background, mask)
 	if first_hit_distance >= 0 {
 		fog_color := sample_skybox(ray_dir, background)
 		pixel_color = fog(first_hit_distance, pixel_color, fog_color)
@@ -129,205 +184,157 @@ render_color_at :: proc(
 	return pixel_color
 }
 
-sample_cell_bounds :: proc(samples: []int, index, extent: int) -> (start, end: int) {
-	start = 0
-	end = extent
-	if index > 0 {
-		start = (samples[index - 1] + samples[index] + 1) / 2
+// the row block is about four rows. a tiny stage gets a smaller block.
+// one block per worker keeps every worker busy on tiny stages.
+render_row_block :: proc(height, count: int) -> int {
+	if height <= 0 || count <= 0 {
+		return 1
 	}
-	if index + 1 < len(samples) {
-		end = (samples[index] + samples[index + 1] + 1) / 2
+
+	block := (height + count - 1) / count
+	return clamp(block, 1, RENDER_ROW_BLOCK)
+}
+
+// one block for one worker in one cycle. workers step by count blocks.
+// the ranges for all workers and cycles cover each row exactly once.
+render_block_range :: proc(height, count, id, cycle: int) -> (y0, y1: int, valid: bool) {
+	if height <= 0 || count <= 0 || id < 0 || id >= count || cycle < 0 {
+		return
 	}
+
+	block := render_row_block(height, count)
+	y0 = id * block + cycle * count * block
+	if y0 >= height {
+		return
+	}
+
+	y1 = min(y0 + block, height)
+	valid = true
 	return
 }
 
-extend_nested_samples :: proc(
-	samples: []int,
-	is_new: []bool,
-	sample_count: ^int,
-	target_count, extent: int,
-) {
-	count := sample_count^
-	if count == 0 {
-		for i in 0 ..< target_count {
-			samples[i] = ((2 * i + 1) * extent) / (2 * target_count)
-			is_new[i] = true
-		}
-		sample_count^ = target_count
+// build the stage list from the full size backwards. each step halves
+// both sizes with a ceiling. the last stage is the exact full size.
+// the first stage is the smallest one. its largest size is at most the
+// preview limit.
+build_render_stages :: proc(stages: ^[dynamic]Render_Stage, width, height: int, progressive: bool) {
+	clear(stages)
+	if width <= 0 || height <= 0 {
 		return
 	}
 
-	for i in 0 ..< count {
-		is_new[i] = false
+	backward: [64]Render_Stage
+	backward_count := 0
+	stage_w, stage_h := width, height
+	for {
+		backward[backward_count] = {width = stage_w, height = stage_h}
+		backward_count += 1
+		if !progressive || max(stage_w, stage_h) <= RENDER_PREVIEW_MAX_DIMENSION {
+			break
+		}
+
+		stage_w = (stage_w + 1) / 2
+		stage_h = (stage_h + 1) / 2
 	}
-	for count < target_count {
-		best_gap := 0
-		best_left := -1
-		best_right := extent
-		left := -1
-		for i in 0 ..< count {
-			right := samples[i]
-			gap := right - left - 1
-			if gap > best_gap {
-				best_gap = gap
-				best_left = left
-				best_right = right
-			}
-			left = right
-		}
-		gap := extent - left - 1
-		if gap > best_gap {
-			best_left = left
-			best_right = extent
-		}
-		sample := (best_left + best_right) / 2
-		insert_at := 0
-		for insert_at < count && samples[insert_at] < sample {
-			insert_at += 1
-		}
-		for i := count; i > insert_at; i -= 1 {
-			samples[i] = samples[i - 1]
-			is_new[i] = is_new[i - 1]
-		}
-		samples[insert_at] = sample
-		is_new[insert_at] = true
-		count += 1
+
+	for backward_index := backward_count - 1; backward_index >= 0; backward_index -= 1 {
+		append(stages, backward[backward_index])
 	}
-	sample_count^ = count
 }
 
-// only read exact samples from the completed grid. these pixels are never
-// written by another strip during the final pass.
-reuse_sample :: proc(job: ^Progressive_Render_Job, x, y: int) -> (rl.Color, bool) {
-	dx := int(job.new_sample_x[x])
-	dy := int(job.new_sample_y[y])
-	if x < dx ||
-	   y < dy ||
-	   x + dx >= job.width ||
-	   y + dy >= job.height ||
-	   job.new_sample_x[x - dx] ||
-	   job.new_sample_x[x + dx] ||
-	   job.new_sample_y[y - dy] ||
-	   job.new_sample_y[y + dy] {
-		return {}, false
-	}
+// trace one ray for each pixel in the stage rows. the rows are compact
+// and row major at the start of the job pixels. uploads finish at the
+// stage boundary. so each stage may reuse that one shared buffer.
+// a preview stage maps each pixel to the full size tile that holds its
+// center. the full stage uses the exact final rays.
+render_stage_rows :: proc(job: ^Progressive_Render_Job, y0, y1: int) {
+	stage := job.stages[job.stage_index]
+	is_full := stage.width == job.width && stage.height == job.height
+	plane := job.screen_plane
+	step_x := -2 * plane.x / f32(stage.width)
+	step_z := 2 * plane.z / f32(stage.height)
 
-	a := job.pixels[(y - dy) * job.width + x - dx]
-	b := job.pixels[(y - dy) * job.width + x + dx]
-	c := job.pixels[(y + dy) * job.width + x - dx]
-	d := job.pixels[(y + dy) * job.width + x + dx]
-	result := rl.WHITE
-	for i in 0 ..< 3 {
-		if max(a[i], b[i], c[i], d[i]) - min(a[i], b[i], c[i], d[i]) > ADAPTIVE_THRESHOLD {
-			return {}, false
+	for y in y0 ..< y1 {
+		screen_z := plane.z - (f32(y) + 0.5) * step_z
+		if is_full {
+			screen_z = job.screen_z[y]
 		}
-		result[i] = u8((int(a[i]) + int(b[i]) + int(c[i]) + int(d[i]) + 2) / 4)
-	}
-	return result, true
-}
 
-render_rows :: proc(job: ^Progressive_Render_Job, start, end: int) {
-	samples_y := job.sample_y[:job.sample_y_count]
-	samples_x := job.sample_x[:job.sample_x_count]
-	final := len(samples_x) == job.width && len(samples_y) == job.height
-	for sy in start ..< end {
-		y0, y1 := sample_cell_bounds(samples_y, sy, job.height)
-		pixel_y := samples_y[sy]
-		for sx in 0 ..< job.sample_x_count {
-			if !job.new_sample_x[sx] && !job.new_sample_y[sy] {
-				continue
+		full_y := y
+		if job.primary_culling && !is_full {
+			full_y = clamp(((2 * y + 1) * job.height) / (2 * stage.height), 0, job.height - 1)
+		}
+		screen_x := plane.x + 0.5 * step_x
+		for x in 0 ..< stage.width {
+			if is_full {
+				screen_x = job.screen_x[x]
 			}
 
-			if ADAPTIVE_THRESHOLD > 0 &&
-			   final &&
-			   !grazing_tiles[sy / SCREEN_TILE_SIZE][sx / SCREEN_TILE_SIZE] {
-				if color, ok := reuse_sample(job, sx, sy); ok {
-					job.pixels[sy * job.width + sx] = color
-					continue
-				}
-			}
-
-			x0, x1 := sample_cell_bounds(samples_x, sx, job.width)
-			pixel_x := samples_x[sx]
 			mask := &no_culling
-			when PRIMARY_CULLING {
-				mask = &tile_masks[pixel_y / SCREEN_TILE_SIZE][pixel_x / SCREEN_TILE_SIZE]
+			if job.primary_culling {
+				full_x := x
+				if !is_full {
+					full_x = clamp(((2 * x + 1) * job.width) / (2 * stage.width), 0, job.width - 1)
+				}
+				mask = job_tile_mask(job, full_x, full_y)
 			}
 
-			color := render_color_at(
-				job.screen_plane,
-				job.screen_x[pixel_x],
-				job.screen_z[pixel_y],
-				job.camera_rotation,
-				job.background,
-				mask,
-			)
-			for py in y0 ..< y1 {
-				for px in x0 ..< x1 {
-					job.pixels[py * job.width + px] = color
-				}
-			}
+			color := render_color_at(plane, screen_x, screen_z, job.camera_rotation, job.background, mask)
+			job.pixels[y * stage.width + x] = color
+			screen_x += step_x
 		}
 	}
 }
 
-render_tile_task :: proc(task: thread.Task) {
-	tile := cast(^Render_Tile_Task)task.data
-	render_rows(tile.job, tile.y0, tile.y1)
-}
-
-dispatch_render_grid :: proc(grid: int) {
-	grid_x := min(grid, g_render_job.width)
-	grid_y := min(grid, g_render_job.height)
-	extend_nested_samples(
-		g_render_job.sample_x[:],
-		g_render_job.new_sample_x[:],
-		&g_render_job.sample_x_count,
-		grid_x,
-		g_render_job.width,
-	)
-	extend_nested_samples(
-		g_render_job.sample_y[:],
-		g_render_job.new_sample_y[:],
-		&g_render_job.sample_y_count,
-		grid_y,
-		g_render_job.height,
-	)
-	when ODIN_OS == .JS {
-		render_rows(&g_render_job, 0, grid_y)
+// run one stage. the job fields do not change during a stage. each
+// worker takes blocks of rows in step. the executor calls this proc.
+render_worker :: proc(id, count: int) {
+	if count <= 0 || id < 0 || id >= count || !g_render_job.active {
 		return
 	}
 
-	clear(&g_render_tasks)
-	for y := 0; y < grid_y; y += RENDER_STRIP_SAMPLE_ROWS {
-		append(
-			&g_render_tasks,
-			Render_Tile_Task {
-				job = &g_render_job,
-				y0 = y,
-				y1 = min(y + RENDER_STRIP_SAMPLE_ROWS, grid_y),
-			},
-		)
-	}
-	g_render_job.stage_task_count = len(g_render_tasks)
-	g_render_job.stage_done_count = 0
-	g_render_next_upload_index = 0
-	for &tile, i in g_render_tasks {
-		thread.pool_add_task(&g_render_pool, context.allocator, render_tile_task, &tile, i)
-	}
-}
-
-build_render_grids :: proc(max_resolution: int) {
-	clear(&g_render_grids)
-	if max_resolution <= 0 {
+	if g_render_job.stage_index < 0 || g_render_job.stage_index >= len(g_render_job.stages) {
 		return
 	}
 
-	grid := min(16, max_resolution)
-	append(&g_render_grids, grid)
-	for grid < max_resolution {
-		grid = min(grid * 2, max_resolution)
-		append(&g_render_grids, grid)
+	stage := g_render_job.stages[g_render_job.stage_index]
+	for cycle := 0; ; cycle += 1 {
+		y0, y1, valid := render_block_range(stage.height, count, id, cycle)
+		if !valid {
+			break
+		}
+
+		render_stage_rows(&g_render_job, y0, y1)
+	}
+}
+
+// publish one finished stage to the texture. a preview goes to its own
+// rect at the top left. its data is compact. the texture filter is point
+// for a preview. point stops bilinear sampling from bleeding past the
+// rect edge. the full stage restores the viewport filter.
+publish_render_stage :: proc(texture: rl.Texture2D) {
+	if texture.id == 0 {
+		return
+	}
+
+	job := &g_render_job
+	stage := job.stages[job.stage_index]
+	if stage.width == job.width && stage.height == job.height {
+		rl.UpdateTexture(texture, rawptr(&job.pixels[0]))
+		apply_viewport_filter_to_texture(texture)
+		if job.target_is_shown {
+			g_render_preview_width = 0
+			g_render_preview_height = 0
+		}
+		return
+	}
+
+	data := job.pixels[:stage.width * stage.height]
+	rl.UpdateTextureRec(texture, rl.Rectangle{0, 0, f32(stage.width), f32(stage.height)}, rawptr(&data[0]))
+	rl.SetTextureFilter(texture, rl.TextureFilter.POINT)
+	if job.target_is_shown {
+		g_render_preview_width = stage.width
+		g_render_preview_height = stage.height
 	}
 }
 
@@ -336,24 +343,67 @@ render_worker_count :: proc() -> int {
 	return 1 if !ok else max(1, logical_cores - 1)
 }
 
+reusable_list :: proc(previous_list: []$Element, needed_length: int) -> []Element {
+	if len(previous_list) == needed_length {
+		return previous_list
+	}
+
+	delete(previous_list)
+	return make([]Element, needed_length)
+}
+
 progressive_render_start :: proc(
 	pixels: []rl.Color,
 	screen_plane: rl.Vector4,
 	width, height: int,
 	background: rl.Color,
+	texture: rl.Texture2D,
 ) {
+	if g_render_job.active {
+		scene_log(.ERROR, "render start failed: a render is already active")
+		return
+	}
+
+	if width <= 0 ||
+	   height <= 0 ||
+	   len(pixels) != width * height ||
+	   texture.id == 0 {
+		scene_log(
+			.ERROR,
+			fmt.tprintf(
+				"render start failed: %dx%d with %d pixels",
+				width,
+				height,
+				len(pixels),
+			),
+		)
+		g_render_job.active = false
+		g_render_completed = false
+		return
+	}
+
+	previous_stages := g_render_job.stages
+	previous_screen_x := g_render_job.screen_x
+	previous_screen_z := g_render_job.screen_z
+
+	g_render_completed = false
 	g_render_job = Progressive_Render_Job {
 		pixels          = pixels,
 		screen_plane    = screen_plane,
-		camera_rotation = l.matrix3_rotate(
-			f32(m.to_radians(CAMERA_ROTATION_DEGREES)),
-			rl.Vector3{0, 0, 1},
-		),
 		width           = width,
 		height          = height,
 		background      = background,
+		tile_size       = max(1, int(render_settings.screen_tile_size)),
+		primary_culling = render_settings.primary_culling,
+		target_is_shown = texture.id == g_screen_tex.id,
 		active          = true,
 	}
+	g_render_job.stages = previous_stages
+	g_render_job.screen_x = reusable_list(previous_screen_x, width)
+	g_render_job.screen_z = reusable_list(previous_screen_z, height)
+	pitch := f32(m.to_radians(render_settings.camera_pitch_degrees))
+	yaw := f32(m.to_radians(render_settings.camera_rotation_degrees))
+	g_render_job.camera_rotation = l.matrix3_from_euler_angles_xz(pitch, yaw)
 	step_x := 1.0 / f32(width)
 	step_z := 2 * screen_plane.z / f32(height)
 	ray_x := screen_plane.x - step_x * 0.5
@@ -365,104 +415,63 @@ progressive_render_start :: proc(
 	for y in 0 ..< height {
 		g_render_job.screen_z[y] = ray_origin_z - step_z * f32(y)
 	}
-	g_render_grid_index = 0
-	when PRIMARY_CULLING || ADAPTIVE_THRESHOLD > 0 {
+	build_render_stages(
+		&g_render_job.stages,
+		width,
+		height,
+		render_settings.progressive_render,
+	)
+	if g_render_job.primary_culling {
 		build_tile_masks(&g_render_job)
 	}
-
-	build_render_grids(max(width, height))
-	when ODIN_OS != .JS {
-		if !g_render_pool_started {
-			thread.pool_init(&g_render_pool, context.allocator, render_worker_count())
-			thread.pool_start(&g_render_pool)
-			g_render_pool_started = true
-		}
-		dispatch_render_grid(g_render_grids[g_render_grid_index])
-	} else {
-		for grid in g_render_grids {
-			dispatch_render_grid(grid)
-		}
-		rl.UpdateTexture(g_screen_tex, rawptr(&pixels[0]))
-		g_render_job.active = false
-	}
+	g_render_stage_in_flight = true
+	executor_start()
 }
 
-g_render_next_upload_index: int
-
-upload_ready_render_strips :: proc(texture: rl.Texture2D) {
-	for g_render_next_upload_index < len(g_render_tasks) &&
-	    g_render_tasks[g_render_next_upload_index].ready {
-		samples_y := g_render_job.sample_y[:g_render_job.sample_y_count]
-		start_y, _ := sample_cell_bounds(
-			samples_y,
-			g_render_tasks[g_render_next_upload_index].y0,
-			g_render_job.height,
-		)
-		end_index := g_render_next_upload_index
-		for end_index < len(g_render_tasks) && g_render_tasks[end_index].ready {
-			end_index += 1
-		}
-		last_strip := g_render_tasks[end_index - 1]
-		_, end_y := sample_cell_bounds(samples_y, last_strip.y1 - 1, g_render_job.height)
-		rl.UpdateTextureRec(
-			texture,
-			rl.Rectangle{0, f32(start_y), f32(g_render_job.width), f32(end_y - start_y)},
-			rawptr(&g_render_job.pixels[start_y * g_render_job.width]),
-		)
-		g_render_next_upload_index = end_index
-	}
-}
-
+// publish each finished stage once. then start the next stage at once.
+// a stage that finishes at once needs no extra frame wait there.
 progressive_render_update :: proc(texture: rl.Texture2D) {
-	if !g_render_job.active {
+	if !g_render_job.active || !g_render_stage_in_flight {
 		return
 	}
-	when ODIN_OS != .JS {
-		helped_worker := false
-		for _ in 0 ..< 64 {
-			done_task, ok := thread.pool_pop_done(&g_render_pool)
-			if ok {
-				tile := cast(^Render_Tile_Task)done_task.data
-				tile.ready = true
-				g_render_job.stage_done_count += 1
-				continue
-			}
-			if helped_worker {
-				break
-			}
-			waiting_task, has_waiting_task := thread.pool_pop_waiting(&g_render_pool)
-			if !has_waiting_task {
-				break
-			}
-			thread.pool_do_work(&g_render_pool, waiting_task)
-			helped_worker = true
+
+	for executor_finished() {
+		if g_render_restart_requested {
+			g_render_job.active = false
+			g_render_stage_in_flight = false
+			g_render_cancelled = true
+			return
 		}
-		upload_ready_render_strips(texture)
-		if g_render_job.stage_done_count == g_render_job.stage_task_count {
-			g_render_grid_index += 1
-			if g_render_grid_index >= len(g_render_grids) {
-				g_render_job.active = false
-			} else {
-				dispatch_render_grid(g_render_grids[g_render_grid_index])
-			}
+
+		publish_render_stage(texture)
+		g_render_job.stage_index += 1
+		if g_render_job.stage_index >= len(g_render_job.stages) {
+			g_render_job.active = false
+			g_render_stage_in_flight = false
+			g_render_completed = true
+			return
 		}
+
+		executor_start()
 	}
 }
 
+// join the workers before any job data is freed. a worker reads the
+// job fields and the pixel lists while a stage runs.
 progressive_render_shutdown :: proc() {
-	when ODIN_OS != .JS {
-		if g_render_pool_started {
-			thread.pool_finish(&g_render_pool)
-			for _ in 0 ..< thread.pool_num_done(&g_render_pool) {
-				thread.pool_pop_done(&g_render_pool)
-			}
-			thread.pool_destroy(&g_render_pool)
-			g_render_pool_started = false
-		}
-	}
+	executor_shutdown()
 	g_render_job.active = false
-	delete(g_render_tasks)
-	delete(g_render_grids)
+	g_render_stage_in_flight = false
+	g_render_completed = false
+	g_render_preview_width = 0
+	g_render_preview_height = 0
+	delete(g_render_job.stages)
+	g_render_job.stages = nil
+	free_tile_lists()
+	delete(g_render_job.screen_x)
+	delete(g_render_job.screen_z)
+	g_render_job.screen_x = nil
+	g_render_job.screen_z = nil
 }
 
 get_screen_plane :: proc(aspect_ratio: f32, fov_deg: f32) -> rl.Vector4 {
@@ -473,7 +482,7 @@ get_screen_plane :: proc(aspect_ratio: f32, fov_deg: f32) -> rl.Vector4 {
 }
 
 fog :: proc(distance: f32, color, fog_color: rl.Color) -> (result: rl.Color) {
-	fog_visibility := m.pow(m.E, -m.pow((distance * FOG_DENSITY), 2))
+	fog_visibility := m.pow(m.E, -m.pow((distance * render_settings.fog_density), 2))
 	result.r = u8(m.lerp(f32(fog_color.r), f32(color.r), fog_visibility))
 	result.g = u8(m.lerp(f32(fog_color.g), f32(color.g), fog_visibility))
 	result.b = u8(m.lerp(f32(fog_color.b), f32(color.b), fog_visibility))
@@ -513,7 +522,7 @@ trace_ray :: proc(
 	first_hit_distance = -1
 	reflection_weight: f32 = 1
 
-	for bounce in 0 ..< MAX_REFLECTION_BOUNCES {
+	for bounce in 0 ..< render_settings.max_reflection_bounces {
 		mask := primary_mask if bounce == 0 else &no_culling
 		go, isc := cast_ray(ray_origin, ray_dir, -1, mask = mask)
 
@@ -533,14 +542,14 @@ trace_ray :: proc(
 		color = add_color_scaled(color, specular, reflection_weight)
 		reflectivity := m.max(0, m.min(1, mat.reflectivity))
 
-		if reflectivity == 0 || bounce == MAX_REFLECTION_BOUNCES - 1 {
+		if reflectivity == 0 || bounce == render_settings.max_reflection_bounces - 1 {
 			color = add_color_scaled(color, diffuse, reflection_weight)
 			break
 		}
 
 		color = add_color_scaled(color, diffuse, reflection_weight * (1 - reflectivity))
 		reflection_weight *= reflectivity
-		ray_origin += ray_dir * isc.dist + REFLECTION_RAY_BIAS * isc.normal
+		ray_origin += ray_dir * isc.dist + render_settings.reflection_ray_bias * isc.normal
 		ray_dir -= 2 * l.dot(ray_dir, isc.normal) * isc.normal
 	}
 

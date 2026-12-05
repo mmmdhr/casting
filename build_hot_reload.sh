@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
 set -eu
 
-# OUT_DIR is for everything except the exe. The exe needs to stay in root
-# folder so it sees the assets folder, without having to copy it.
+# out_dir holds all files except the executable.
+# the executable stays in the project root directory.
+# the executable then sees the assets directory. no copy is necessary.
 OUT_DIR=build/hot_reload
 EXE=game_hot_reload.bin
 
 mkdir -p $OUT_DIR
 
-# root is a special command of the odin compiler that tells you where the Odin
-# compiler is located.
+# build the vendored raylib-gizmo c source into the pic archive that source/gizmo.odin links.
+# the hot reload game builds as a shared library. the archive objects must be pic for that link.
+mkdir -p thirdparty/raylib-gizmo/build
+cc -c -O2 -fPIC -Ithirdparty/raylib-gizmo/include -Ithirdparty/raylib-gizmo/src thirdparty/raylib-gizmo/src/raygizmo.c -o thirdparty/raylib-gizmo/build/raygizmo.o
+ar rcs thirdparty/raylib-gizmo/libraygizmo.a thirdparty/raylib-gizmo/build/raygizmo.o
+
+# the odin root command prints the directory of the odin compiler.
 ROOT=$(odin root)
 
-# Figure out which DLL extension to use based on platform. Also copy the Linux
-# so libs.
+# select the dynamic library extension for the platform. also copy the linux shared libraries.
 case $(uname) in
 "Darwin")
     DLL_EXT=".dylib"
@@ -23,7 +28,7 @@ case $(uname) in
     DLL_EXT=".so"
     EXTRA_LINKER_FLAGS="-Wl,-rpath=/usr/lib/odin/vendor/raylib/linux"
 
-    # Copy the linux libraries into the project automatically.
+    # copy the linux libraries into the project automatically.
     if [ ! -d "$OUT_DIR/linux" ]; then
         mkdir -p $OUT_DIR/linux
         cp -r $ROOT/vendor/raylib/linux/libraylib*.so* $OUT_DIR/linux
@@ -31,17 +36,17 @@ case $(uname) in
     ;;
 esac
 
-# Build the game. Note that the game goes into $OUT_DIR while the exe stays in
-# the root folder.
+# build the game. the game library goes into $OUT_DIR.
+# the executable stays in the root directory.
 echo "Building game$DLL_EXT"
 odin build source -extra-linker-flags:"$EXTRA_LINKER_FLAGS" -define:RAYLIB_SHARED=true -build-mode:dll -out:$OUT_DIR/game_tmp$DLL_EXT -strict-style -vet -debug
 
-# Need to use a temp file on Linux because it first writes an empty `game.so`,
-# which the game will load before it is actually fully written.
+# use a temporary file on linux. the compiler first writes an empty game.so.
+# the game can load game.so before the compiler finishes the file.
 mv $OUT_DIR/game_tmp$DLL_EXT $OUT_DIR/game$DLL_EXT
 
-# If the executable is already running, then don't try to build and start it.
-# -f is there to make sure we match against full name, including .bin
+# if the executable already runs, do not build and start the executable.
+# flag -f matches the full name. the full name includes .bin.
 if pgrep -f $EXE > /dev/null; then
     echo "Hot reloading..."
     exit 0

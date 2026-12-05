@@ -1,6 +1,5 @@
 /*
-Development game exe. Loads build/hot_reload/game.dll and reloads it whenever it
-changes.
+development executable. load build/hot_reload/game.dll. reload the library when the file changes.
 */
 
 package main
@@ -24,8 +23,7 @@ when ODIN_OS == .Windows {
 GAME_DLL_DIR :: "build/hot_reload/"
 GAME_DLL_PATH :: GAME_DLL_DIR + "game" + DLL_EXT
 
-// We copy the DLL because using it directly would lock it, which would prevent
-// the compiler from writing to it.
+// copy the dynamic library. direct use would lock the file. the lock would prevent the compiler from writing to the file.
 copy_dll :: proc(to: string) -> bool {
 	copy_err := os.copy_file(to, GAME_DLL_PATH)
 
@@ -68,9 +66,8 @@ load_game_api :: proc(api_version: int) -> (api: Game_API, ok: bool) {
 	game_dll_name := fmt.tprintf(GAME_DLL_DIR + "game_{0}" + DLL_EXT, api_version)
 	copy_dll(game_dll_name) or_return
 
-	// This proc matches the names of the fields in Game_API to symbols in the
-	// game DLL. It actually looks for symbols starting with `game_`, which is
-	// why the argument `"game_"` is there.
+	// this procedure matches the field names in game_api to the symbols in the game dynamic library.
+	// the procedure searches for symbols that start with game_. the argument "game_" gives that prefix.
 	_, ok = dynlib.initialize_symbols(&api, game_dll_name, "game_", "lib")
 	if !ok {
 		fmt.printfln("Failed initializing symbols: {0}", dynlib.last_error())
@@ -96,7 +93,7 @@ unload_game_api :: proc(api: ^Game_API) {
 }
 
 main :: proc() {
-	// Set working dir to dir of executable.
+	// set the working directory to the directory of the executable.
 	exe_path := os.args[0]
 	exe_dir := filepath.dir(string(exe_path))
 	os.set_working_directory(exe_dir)
@@ -152,12 +149,11 @@ main :: proc() {
 				force_restart = force_restart || game_api.memory_size() != new_game_api.memory_size()
 
 				if !force_restart {
-					// This does the normal hot reload
+					// do the normal hot reload.
 
-					// Note that we don't unload the old game APIs because that
-					// would unload the DLL. The DLL can contain stored info
-					// such as string literals. The old DLLs are only unloaded
-					// on a full reset or on shutdown.
+					// do not unload the old game apis. unloading an old api unloads the dynamic library.
+					// the dynamic library can contain stored data. string literals are one example of stored data.
+					// unload the old dynamic libraries only on a full reset or on shutdown.
 					old_game_api := game_api
 					game_memory := old_game_api.memory()
 					old_game_api.cleanup_hot_reload()
@@ -165,12 +161,11 @@ main :: proc() {
 					game_api = new_game_api
 					game_api.hot_reloaded(game_memory)
 				} else {
-					// This does a full reset. That's basically like opening and
-					// closing the game, without having to restart the executable.
+					// do a full reset. this is like opening and closing the game. the executable does not restart.
 					//
-					// You end up in here if the game requests a full reset OR
-					// if the size of the game memory has changed. That would
-					// probably lead to a crash anyways.
+					// enter this path if the game requests a full reset.
+					// enter this path also if the size of the game memory changes.
+					// a size change would probably cause a crash.
 
 					game_api.shutdown()
 					reset_tracking_allocator(&tracking_allocator)
@@ -212,17 +207,17 @@ main :: proc() {
 	unload_game_api(&game_api)
 	mem.tracking_allocator_destroy(&tracking_allocator)
 
-	// Exit with a non-zero code on a leak so the wrapping console window
-	// (see build_hot_reload.bat) stays open instead of closing immediately,
-	// letting you read the leak report above.
+	// exit with a nonzero code if memory leaks. the wrapping console window then stays open.
+	// see build_hot_reload.bat for the wrapping console window.
+	// the window does not close at once. you can read the leak report above.
 	//
-	// Windows-only thing for now.
+	// this behavior is for windows only for now.
 	if leaked {
 		os.exit(1)
 	}
 }
 
-// Make game use good GPU on laptops.
+// request a high performance graphics processor on portable computers.
 
 @(export)
 NvOptimusEnablement: u32 = 1

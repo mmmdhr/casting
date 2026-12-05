@@ -11,7 +11,7 @@ PointLight :: struct {
 }
 
 DirectionalLight :: struct {
-	rotation:  rl.Vector3, // euler angles in degrees
+	rotation:  rl.Vector3, // euler angles in degrees.
 	col:       rl.Color,
 	intensity: f32,
 }
@@ -71,8 +71,8 @@ calculate_light_intensity :: proc(
 	if normal_dot_light > 0 {
 		halfway_dir := l.normalize(to_light_dir + to_view_dir)
 		specular_intensity =
-			m.min(light_intensity, SPECULAR_LIGHT_CAP) *
-			SPECULAR_INTENSITY_SCALE *
+			m.min(light_intensity, render_settings.specular_light_cap) *
+			render_settings.specular_intensity_scale *
 			m.pow(m.max(0, l.dot(isc.normal, halfway_dir)), mat.phong_exp)
 	}
 	diffuse_intensity = light_intensity * attenuation * m.max(0, normal_dot_light)
@@ -81,7 +81,7 @@ calculate_light_intensity :: proc(
 		return
 	}
 
-	shadow_origin := position + SHADOW_RAY_BIAS * isc.normal
+	shadow_origin := position + render_settings.shadow_ray_bias * isc.normal
 	if point, ok := light.(PointLight); ok {
 		to_light: rl.Vector3 = point - shadow_origin
 		shadow_limit = l.length(to_light)
@@ -99,7 +99,7 @@ calculate_light_intensity :: proc(
 	return specular_intensity, diffuse_intensity
 }
 
-// build both transfer tables before starting the render workers.
+// build both transfer tables before the render workers start.
 srgb_decode: [256]f32
 srgb_encode: [4097]u8
 
@@ -120,7 +120,7 @@ linear_rgb :: proc(c: rl.Color) -> rl.Vector3 {
 	return {srgb_decode[c.r], srgb_decode[c.g], srgb_decode[c.b]}
 }
 
-// inverse of the face orientation in sample_skybox, before normalization.
+// return the unnormalized direction. the direction is inverse to the cube face orientation in sample_skybox.
 cube_direction :: proc(face: Cube_Face, u, v: f32) -> rl.Vector3 {
 	switch face {
 	case .PX:
@@ -159,7 +159,7 @@ compile_ambient_cube :: proc() {
 				d := cube_direction(face, 2 * uv.x - 1, 2 * uv.y - 1)
 				inv_length := 1 / l.length(d)
 				dir := d * inv_length
-				// the common texel area cancels when normalizing by total weight.
+				// the texel area is common to all samples. the area cancels in the normalization by total weight.
 				solid_angle := inv_length * inv_length * inv_length
 				color := linear_rgb(sample_skybox(dir, BACKGROUND_COLOR))
 				hits_floor := floor != nil && l.dot(dir, floor.dir) < 0
@@ -186,7 +186,7 @@ compile_ambient_cube :: proc() {
 		return
 	}
 
-	// one diffuse bounce from the ground, averaged over a unit uv square.
+	// add one diffuse bounce from the ground. average the ground color over a unit uv square.
 	albedo := rl.Vector3{}
 	uv_extent := rl.Vector2{1, 1}
 	#partial switch shader in floor.mat.shader {
@@ -228,7 +228,7 @@ ambient_color :: proc(n: rl.Vector3) -> rl.Vector3 {
 
 shade_pixel :: proc(isc: Intersection, mat: Material) -> (diffuse, specular: rl.Color) {
 	base_color := material_color(mat, isc.uv)
-	illumination := ambient_color(isc.normal) * AMBIENT_LIGHT_SCALE
+	illumination := ambient_color(isc.normal) * render_settings.ambient_light_scale
 	reflectivity := m.max(0, m.min(1, mat.reflectivity))
 	specular_tint := rl.Color {
 		u8(m.lerp(f32(base_color.r), 255, reflectivity)),
@@ -257,4 +257,4 @@ shade_pixel :: proc(isc: Intersection, mat: Material) -> (diffuse, specular: rl.
 	return diffuse, specular
 }
 
-// TODO: move ambient contribution into the light model.
+// todo: move the ambient contribution into the light model.

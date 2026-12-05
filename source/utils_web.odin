@@ -1,6 +1,5 @@
-// Implementations of `read_entire_file` and `write_entire_file` using the libc
-// stuff emscripten exposes. You can read the files that get bundled by
-// `--preload-file assets` in `build_web` script.
+// implement read_entire_file and write_entire_file with the libc procedures from emscripten.
+// read the files that the build_web script bundles with --preload-file assets.
 
 #+build wasm32, wasm64p32
 
@@ -11,7 +10,7 @@ import "core:log"
 import "core:c"
 import "core:strings"
 
-// These will be linked in by emscripten.
+// emscripten links these procedures into the program.
 @(default_calling_convention = "c")
 foreign {
 	fopen  :: proc(filename, mode: cstring) -> ^FILE ---
@@ -31,7 +30,7 @@ Whence :: enum c.int {
 	END,
 }
 
-// Similar to raylib's LoadFileData
+// similar to the raylib procedure LoadFileData.
 _read_entire_file :: proc(name: string, allocator := context.allocator, loc := #caller_location) -> (data: []byte, success: bool) {
 	if name == "" {
 		log.error("No file name provided")
@@ -74,12 +73,12 @@ _read_entire_file :: proc(name: string, allocator := context.allocator, loc := #
 	return data, true
 }
 
-// Similar to raylib's SaveFileData.
-//
-// Note: This can save during the current session, but I don't think you can
-// save any data between sessions. So when you close the tab your saved files
-// are gone. Perhaps you could communicate back to emscripten and save a cookie.
-// Or communicate with a server and tell it to save data.
+// similar to the raylib procedure SaveFileData.
+// note: this procedure can save data in the current session.
+// the data probably does not persist between sessions.
+// when you close the tab, the saved files are lost.
+// communicate with emscripten to save a cookie.
+// or communicate with a server to save the data.
 _write_entire_file :: proc(name: string, data: []byte, truncate := true) -> (success: bool) {
 	if name == "" {
 		log.error("No file name provided")

@@ -27,24 +27,39 @@ created.
 
 package game
 
+import "core:fmt"
 import "core:log"
 import m "core:math"
-import "core:mem"
+import "core:thread"
 import rl "vendor:raylib"
 
 Game_Memory :: struct {
 	run: bool,
+	// the editor snapshot holds plain values only. the host keeps this
+	// block across a hot reload when the block size does not change.
+	// game_cleanup_hot_reload writes it before shutdown of the old
+	// module. game_hot_reloaded reads and clears it after init.
+	editor_snapshot: Editor_Snapshot,
+	editor_snapshot_valid: bool,
 }
 
-RENDER_WIDTH :: 1080
-RENDER_HEIGHT :: 1080
+RENDER_WIDTH :: 400
+RENDER_HEIGHT :: 400
+MINIMUM_RENDER_DIMENSION :: 1
+MAXIMUM_RENDER_DIMENSION :: 4096
+MAXIMUM_RENDER_PIXELS :: 8388608
+VIEWPORT_SIDE_RESERVE_WIDTH :: 310
+VIEWPORT_MINIMUM_AVAILABLE_WIDTH :: 160
 BACKGROUND_COLOR :: rl.BLACK
-WINDOW_WIDTH :: 200
-WINDOW_HEIGHT :: 200
+WINDOW_WIDTH :: 1280
+WINDOW_HEIGHT :: 800
 TARGET_FPS :: 0
 
 CAMERA_ORIGIN :: rl.Vector3{10, -0.1, 0}
-CAMERA_ROTATION_DEGREES :: -90.0
+// yaw 90 makes forward point to -x, toward the scene at x near 0.
+// yaw -90 pointed to +x, away from the scene.
+CAMERA_ROTATION_DEGREES :: 90.0
+CAMERA_PITCH_DEGREES :: 0.0
 FIELD_OF_VIEW_DEGREES :: 60.0
 SCREEN_PLANE_HALF_WIDTH :: 0.5
 
@@ -57,24 +72,217 @@ REFLECTION_RAY_BIAS :: 0.0001
 MAX_REFLECTION_BOUNCES :: 3
 SCREEN_TILE_SIZE :: 16
 PRIMARY_CULLING :: true
-ADAPTIVE_THRESHOLD :: 2 // zero disables approximate sample reuse
+PROGRESSIVE_RENDER :: true
+IGNORE_INPUT_WHILE_RENDERING :: false
+
+Render_Settings :: struct {
+	render_width:                 i32,
+	render_height:                i32,
+	camera_origin:                rl.Vector3,
+	camera_rotation_degrees:      f32,
+	camera_pitch_degrees:         f32,
+	field_of_view_degrees:        f32,
+	fog_density:                  f32,
+	ambient_light_scale:          f32,
+	specular_light_cap:           f32,
+	specular_intensity_scale:     f32,
+	shadow_ray_bias:              f32,
+	reflection_ray_bias:          f32,
+	max_reflection_bounces:       i32,
+	screen_tile_size:             i32,
+	primary_culling:              bool,
+	progressive_render:           bool,
+	ignore_input_while_rendering: bool,
+}
+
+render_settings := Render_Settings {
+	render_width              = RENDER_WIDTH,
+	render_height             = RENDER_HEIGHT,
+	camera_origin             = CAMERA_ORIGIN,
+	camera_rotation_degrees   = CAMERA_ROTATION_DEGREES,
+	camera_pitch_degrees      = CAMERA_PITCH_DEGREES,
+	field_of_view_degrees     = FIELD_OF_VIEW_DEGREES,
+	fog_density               = FOG_DENSITY,
+	ambient_light_scale       = AMBIENT_LIGHT_SCALE,
+	specular_light_cap        = SPECULAR_LIGHT_CAP,
+	specular_intensity_scale  = SPECULAR_INTENSITY_SCALE,
+	shadow_ray_bias           = SHADOW_RAY_BIAS,
+	reflection_ray_bias       = REFLECTION_RAY_BIAS,
+	max_reflection_bounces    = MAX_REFLECTION_BOUNCES,
+	screen_tile_size          = SCREEN_TILE_SIZE,
+	primary_culling           = PRIMARY_CULLING,
+	progressive_render        = PROGRESSIVE_RENDER,
+	ignore_input_while_rendering = IGNORE_INPUT_WHILE_RENDERING,
+}
 
 
 g: ^Game_Memory
 
-g_screen_tex: rl.Texture2D
-g_screen_data := [RENDER_WIDTH * RENDER_HEIGHT]rl.Color{}
-g_screen_img := rl.Image {
-	data    = &g_screen_data,
-	width   = RENDER_WIDTH,
-	height  = RENDER_HEIGHT,
-	mipmaps = 1,
-	format  = .UNCOMPRESSED_R8G8B8A8,
+Viewport_Mode :: enum {
+	ONE_TO_ONE,
+	FIT_NEAREST,
+	FIT_BILINEAR,
 }
 
+g_viewport_mode := Viewport_Mode.FIT_NEAREST
+
+// g_screen_data and g_screen_tex hold the image that the window shows now.
+// the pending values hold a new size image while its render runs. the
+// pending image replaces the shown image only after the render completes.
+g_screen_tex: rl.Texture2D
+g_screen_data: []rl.Color
+g_pending_screen_tex: rl.Texture2D
+g_pending_screen_data: []rl.Color
+
+// a settings change that arrives while a render runs waits here. the main
+// loop applies it only after the render stops.
+g_deferred_render_settings: Render_Settings
+g_deferred_render_settings_valid: bool
+
+screen_image_for :: proc(pixel_data: []rl.Color, width, height: int) -> rl.Image {
+	return rl.Image {
+		data = raw_data(pixel_data),
+		width = i32(width),
+		height = i32(height),
+		mipmaps = 1,
+		format = .UNCOMPRESSED_R8G8B8A8,
+	}
+}
+
+// limited_render_size puts a requested size into the safe range. it keeps
+// the requested shape when the pixel count limit forces a smaller size.
+limited_render_size :: proc(requested_width, requested_height: i32) -> (i32, i32) {
+	limited_width := clamp(requested_width, i32(MINIMUM_RENDER_DIMENSION), i32(MAXIMUM_RENDER_DIMENSION))
+	limited_height := clamp(requested_height, i32(MINIMUM_RENDER_DIMENSION), i32(MAXIMUM_RENDER_DIMENSION))
+	pixel_count := i64(limited_width) * i64(limited_height)
+	if pixel_count > MAXIMUM_RENDER_PIXELS {
+		scale_factor := m.sqrt(f64(MAXIMUM_RENDER_PIXELS) / f64(pixel_count))
+		limited_width = max(i32(MINIMUM_RENDER_DIMENSION), i32(f64(limited_width) * scale_factor))
+		limited_height = max(i32(MINIMUM_RENDER_DIMENSION), i32(f64(limited_height) * scale_factor))
+		for i64(limited_width) * i64(limited_height) > MAXIMUM_RENDER_PIXELS &&
+		    (limited_width > MINIMUM_RENDER_DIMENSION || limited_height > MINIMUM_RENDER_DIMENSION) {
+			if limited_width >= limited_height && limited_width > MINIMUM_RENDER_DIMENSION {
+				limited_width -= 1
+			} else if limited_height > MINIMUM_RENDER_DIMENSION {
+				limited_height -= 1
+			}
+		}
+	}
+
+	return limited_width, limited_height
+}
+
+// reserve width on each side of the viewport. the left side holds the
+// settings window area. the right side holds the inspector window. equal
+// reserves keep the middle area centered in the full window.
+viewport_side_reserve_width :: proc(window_width: i32) -> i32 {
+	reserve_room := (window_width - VIEWPORT_MINIMUM_AVAILABLE_WIDTH) / 2
+	if reserve_room < 0 {
+		return 0
+	}
+
+	return min(i32(VIEWPORT_SIDE_RESERVE_WIDTH), reserve_room)
+}
+
+computed_viewport_rect :: proc(
+	area_width, area_height: i32,
+	source_width, source_height: i32,
+	mode: Viewport_Mode,
+) -> rl.Rectangle {
+	if area_width <= 0 || area_height <= 0 || source_width <= 0 || source_height <= 0 {
+		return rl.Rectangle{}
+	}
+
+	destination_width := source_width
+	destination_height := source_height
+	if mode != .ONE_TO_ONE {
+		width_scale := f32(area_width) / f32(source_width)
+		height_scale := f32(area_height) / f32(source_height)
+		fit_scale := min(width_scale, height_scale)
+		destination_width = max(1, i32(m.round(f32(source_width) * fit_scale)))
+		destination_height = max(1, i32(m.round(f32(source_height) * fit_scale)))
+		destination_width = min(destination_width, area_width)
+		destination_height = min(destination_height, area_height)
+	}
+
+	// integer division moves toward zero in Odin. this keeps a cropped
+	// one to one image off by at most one pixel from the exact center.
+	destination_x := (area_width - destination_width) / 2
+	destination_y := (area_height - destination_height) / 2
+	return rl.Rectangle{f32(destination_x), f32(destination_y), f32(destination_width), f32(destination_height)}
+}
+
+// viewport_rect returns the destination rectangle in window pixels. the
+// rectangle is always centered in the window. equal reserves on both
+// sides keep the center of the middle area at the window center. the
+// settings window sits in the left reserve and the inspector window
+// sits in the right reserve.
+viewport_rect :: proc() -> rl.Rectangle {
+	window_width := rl.GetRenderWidth()
+	window_height := rl.GetRenderHeight()
+	if window_width <= 0 || window_height <= 0 {
+		return rl.Rectangle{}
+	}
+
+	source_width := g_screen_tex.width
+	source_height := g_screen_tex.height
+	if source_width <= 0 || source_height <= 0 {
+		source_width = render_settings.render_width
+		source_height = render_settings.render_height
+	}
+
+	side_reserve := viewport_side_reserve_width(window_width)
+	available_width := window_width - 2 * side_reserve
+	rect_in_area := computed_viewport_rect(
+		available_width,
+		window_height,
+		source_width,
+		source_height,
+		g_viewport_mode,
+	)
+	rect_in_area.x += f32(side_reserve)
+	return rect_in_area
+}
+
+apply_viewport_filter_to_texture :: proc(texture: rl.Texture2D) {
+	if texture.id == 0 {
+		return
+	}
+
+	filter := rl.TextureFilter.POINT
+	if g_viewport_mode == .FIT_BILINEAR {
+		filter = .BILINEAR
+	}
+
+	rl.SetTextureFilter(texture, filter)
+}
+
+viewport_mode_name :: proc(mode: Viewport_Mode) -> string {
+	switch mode {
+	case .ONE_TO_ONE:
+		return "one to one"
+	case .FIT_NEAREST:
+		return "fit nearest"
+	case .FIT_BILINEAR:
+		return "fit bilinear"
+	}
+
+	return "fit nearest"
+}
+
+set_viewport_mode :: proc(mode: Viewport_Mode) {
+	if mode == g_viewport_mode {
+		return
+	}
+
+	g_viewport_mode = mode
+	apply_viewport_filter_to_texture(g_screen_tex)
+	apply_viewport_filter_to_texture(g_pending_screen_tex)
+	scene_log(.INFO, fmt.tprintf("viewport mode: %s", viewport_mode_name(mode)))
+}
 
 update :: proc() {
-	if rl.IsKeyPressed(.ESCAPE) {
+	if rl.IsKeyPressed(.ESCAPE) && !gui_text_input_active {
 		g.run = false
 	}
 }
@@ -87,8 +295,8 @@ SKYBOX_PATHS := [Cube_Face]cstring {
 	.PZ = "assets/skybox/pz.png",
 	.NZ = "assets/skybox/nz.png",
 }
-WATER_TEXTURE_PATH :: "assets/water.jpg"
-WATER_NORMAL_PATH :: "assets/water_normal.jpg"
+WATER_TEXTURE_PATH :: "assets/water.png"
+WATER_NORMAL_PATH :: "assets/water_normal.png"
 skybox: [Cube_Face]Material = {
 	// Any face can use Plain_Color_Shader instead of Texture_Shader.
 	.PX = {shader = Texture_Shader{}},
@@ -105,7 +313,7 @@ triangles := [?]Triangle{{}}
 spheres := [?]Sphere {
 	{
 		{0, 0, -0.16},
-		{phong_exp = 1000, reflectivity = 0.02, shader = Texture_Shader{}},
+		{phong_exp = 1000, reflectivity = 0.03, shader = Texture_Shader{}},
 		1,
 		{8, -16, -10},
 		.ORTHOGRAPHIC,
@@ -131,7 +339,7 @@ spheres := [?]Sphere {
 
 cones := [?]Cone {
 	{
-		{0, -2, -1.12},
+		{0, -2, -1.22},
 		{phong_exp = 60, reflectivity = 0, shader = Checkerboard_Shader{rl.ORANGE, rl.BROWN, 6}},
 		0.7,
 		1.5,
@@ -159,7 +367,7 @@ lights := [?]Light{DirectionalLight{{0, 46, 145}, rl.WHITE, 0.6}}
 surfaces := [?]Surface {
 	{
 		{0, 0, -1},
-		{phong_exp = 64, reflectivity = 0.25, shader = Texture_Shader{}},
+		{phong_exp = 2000, reflectivity = 0.35, shader = Texture_Shader{}},
 		{0, 0, 1},
 		{},
 		{},
@@ -167,21 +375,58 @@ surfaces := [?]Surface {
 }
 
 draw :: proc() {
-	window_size := [2]i32{rl.GetRenderWidth(), rl.GetRenderHeight()}
-	fit_scale := f32(m.min(window_size.x, window_size.y)) / m.min(RENDER_WIDTH, RENDER_HEIGHT)
-
 	rl.BeginDrawing()
 	rl.ClearBackground(rl.BLACK)
-	rl.DrawRectangle(0, 0, i32(RENDER_WIDTH * fit_scale), i32(RENDER_HEIGHT * fit_scale), rl.BLACK)
-	rl.DrawTextureEx(g_screen_tex, 0, 0, fit_scale, rl.WHITE)
+	if g_screen_tex.id != 0 {
+		destination := viewport_rect()
+		source := rl.Rectangle{0, 0, f32(g_screen_tex.width), f32(g_screen_tex.height)}
+		// a live preview on the shown texture is valid in its rect only.
+		// the gpu scales that rect to the same viewport rect.
+		if g_render_preview_width > 0 &&
+		   g_render_preview_height > 0 &&
+		   g_render_preview_width <= int(g_screen_tex.width) &&
+		   g_render_preview_height <= int(g_screen_tex.height) {
+			source = rl.Rectangle{0, 0, f32(g_render_preview_width), f32(g_render_preview_height)}
+		}
+		rl.DrawTexturePro(g_screen_tex, source, destination, rl.Vector2{}, 0, rl.WHITE)
+	}
+	// gizmo and outline drawing goes over the texture and under the
+	// windows. clip it to the viewport rect so long outlines and
+	// handles never draw into the black margins. restore the clip
+	// before the gui draws. skip it while text entry owns the input.
+	if !gui_text_input_active {
+		viewport := viewport_rect()
+		clip_x0 := max(i32(0), i32(viewport.x))
+		clip_y0 := max(i32(0), i32(viewport.y))
+		clip_x1 := min(rl.GetRenderWidth(), i32(viewport.x + viewport.width))
+		clip_y1 := min(rl.GetRenderHeight(), i32(viewport.y + viewport.height))
+		if clip_x1 > clip_x0 && clip_y1 > clip_y0 {
+			rl.BeginScissorMode(clip_x0, clip_y0, clip_x1 - clip_x0, clip_y1 - clip_y0)
+			inspector_overlay()
+			rl.EndScissorMode()
+		}
+	}
+	gui_draw()
 	rl.EndDrawing()
+}
+
+render_target_texture :: proc() -> rl.Texture2D {
+	if g_pending_screen_tex.id != 0 {
+		return g_pending_screen_tex
+	}
+
+	return g_screen_tex
 }
 
 @(export)
 game_update :: proc() {
 	update()
-	progressive_render_update(g_screen_tex)
+	gui_update_camera()
+	progressive_render_update(render_target_texture())
+	finish_pending_screen_resize()
 	draw()
+	gui_apply_pending_settings()
+	finish_pending_screen_resize()
 
 	// Everything on tracking allocator is valid until end-of-frame.
 	free_all(context.temp_allocator)
@@ -226,18 +471,40 @@ game_shutdown :: proc() {
 
 @(export)
 game_cleanup_hot_reload :: proc() {
+	// save the editor state before any shutdown reset runs. a normal
+	// shutdown does not save, so a fresh start stays clean.
+	if g != nil {
+		save_editor_snapshot(&g.editor_snapshot)
+		g.editor_snapshot_valid = true
+	}
 	game_release_module_resources()
 }
 
 game_release_module_resources :: proc() {
+	gui_shutdown()
 	progressive_render_shutdown()
-	rl.UnloadTexture(g_screen_tex)
+	free_pending_screen()
+	if g_screen_tex.id != 0 {
+		rl.UnloadTexture(g_screen_tex)
+	}
 	g_screen_tex = {}
+	delete(g_screen_data)
+	g_screen_data = nil
+	g_deferred_render_settings_valid = false
 	for &sphere in spheres {
 		material_unbind_texture(&sphere.mat)
 	}
 	for i in 0 ..< len(surfaces) {
 		material_unbind_texture(&surfaces[i].mat)
+	}
+	for &triangle in triangles {
+		material_unbind_texture(&triangle.mat)
+	}
+	for &cube in cubes {
+		material_unbind_texture(&cube.mat)
+	}
+	for &cone in cones {
+		material_unbind_texture(&cone.mat)
 	}
 
 	for face in Cube_Face {
@@ -263,53 +530,334 @@ game_memory_size :: proc() -> int {
 @(export)
 game_hot_reloaded :: proc(old: rawptr) {
 	g = (^Game_Memory)(old)
-	// bind the sphere textures on startup and after hot reload.
-	if !material_bind_texture(&spheres[0].mat, "assets/8ball.png") {
-		log.error("could not load texture assets/8ball.png")
-	}
-	if !material_bind_texture(&spheres[1].mat, "assets/smile.png") {
-		log.error("could not load texture assets/smile.png")
-	}
-	if !material_bind_texture(&spheres[2].mat, "assets/ball.png") {
-		log.error("could not load texture assets/ball.png")
-	}
+	scene_log(.INFO, "startup: caster is starting")
+	render_settings.render_width, render_settings.render_height = limited_render_size(
+		render_settings.render_width,
+		render_settings.render_height,
+	)
 
-	if !material_bind_texture(&surfaces[0].mat, WATER_TEXTURE_PATH) {
-		log.errorf("could not load floor texture %s", WATER_TEXTURE_PATH)
-	} else {
-		if !material_bind_normal_map(&surfaces[0].mat, WATER_NORMAL_PATH, 0.55) {
-			log.errorf("could not load floor normal map %s", WATER_NORMAL_PATH)
-		}
-		#partial switch &floor_shader in surfaces[0].mat.shader {
-		case Texture_Shader:
-			floor_shader.uv_scale = {0.2, 0.1}
-			floor_shader.filter = .BILINEAR
-		}
-	}
-
-	for face in Cube_Face {
-		#partial switch face_shader in skybox[face].shader {
-		case Texture_Shader:
-			if !material_bind_texture(&skybox[face], SKYBOX_PATHS[face]) {
-				log.errorf("could not load skybox face %s", SKYBOX_PATHS[face])
-			}
-		}
-	}
+	// bind the scene textures on startup and after hot reload. decoding is
+	// parallel and bounded, and the pool is joined before anything renders.
+	// workers do not write log entries. the results are logged below after
+	// the pool has stopped, on the main thread.
+	bind_all_textures()
 
 	compile_scene()
 	compile_ambient_cube()
-	screen_plane := get_screen_plane(f32(RENDER_WIDTH) / f32(RENDER_HEIGHT), FIELD_OF_VIEW_DEGREES)
-	mem.zero_slice(g_screen_data[:])
-	g_screen_tex = rl.LoadTextureFromImage(g_screen_img)
-	progressive_render_start(
-		g_screen_data[:],
-		screen_plane,
-		RENDER_WIDTH,
-		RENDER_HEIGHT,
-		BACKGROUND_COLOR,
+	scene_log(
+		.INFO,
+		fmt.tprintf(
+			"scene compiled: %d spheres, %d surfaces, %d triangles, %d cubes, %d cones",
+			len(spheres),
+			len(surfaces),
+			len(triangles),
+			len(cubes),
+			len(cones),
+		),
 	)
+
+	render_width := int(render_settings.render_width)
+	render_height := int(render_settings.render_height)
+	g_screen_data = make([]rl.Color, render_width * render_height)
+	screen_image := screen_image_for(g_screen_data, render_width, render_height)
+	g_screen_tex = rl.LoadTextureFromImage(screen_image)
+	if g_screen_tex.id == 0 {
+		scene_log(
+			.ERROR,
+			fmt.tprintf("screen texture creation failed: %dx%d", render_width, render_height),
+		)
+	} else {
+		apply_viewport_filter_to_texture(g_screen_tex)
+		scene_log(
+			.INFO,
+			fmt.tprintf("screen texture created: %dx%d", render_width, render_height),
+		)
+	}
+	start_progressive_render()
+	gui_init()
+
+	if g != nil && g.editor_snapshot_valid {
+		g.editor_snapshot_valid = false
+		if g.editor_snapshot.version == EDITOR_SNAPSHOT_VERSION {
+			restore_editor_snapshot(&g.editor_snapshot)
+		} else {
+			scene_log(.WARNING, "editor snapshot ignored: version does not match")
+		}
+	}
+
 	// Here you can also set your own global variables. A good idea is to make
 	// your global variables into pointers that point to something inside `g`.
+}
+
+Texture_Load_Task :: struct {
+	material:  ^Material,
+	path:      cstring,
+	floor:     bool,
+	ok:        bool,
+	normal_ok: bool,
+}
+
+bind_texture_task :: proc(task: ^Texture_Load_Task) {
+	if task.floor {
+		task.ok = material_bind_texture(task.material, task.path)
+		if !task.ok {
+			return
+		}
+		task.normal_ok = material_bind_normal_map(task.material, WATER_NORMAL_PATH, 0.55)
+		#partial switch &floor_shader in task.material.shader {
+		case Texture_Shader:
+			floor_shader.uv_scale = {0.05, 0.05}
+			floor_shader.filter = .BILINEAR
+		}
+		return
+	}
+
+	task.ok = material_bind_texture(task.material, task.path)
+}
+
+decode_texture_task :: proc(task: thread.Task) {
+	load := cast(^Texture_Load_Task)task.data
+	context.allocator = task.allocator
+	bind_texture_task(load)
+}
+
+bind_all_textures :: proc() {
+	tasks: [10]Texture_Load_Task
+	task_count := 0
+	tasks[task_count] = {material = &spheres[0].mat, path = "assets/billiards_ball.png"}
+	task_count += 1
+	tasks[task_count] = {material = &spheres[1].mat, path = "assets/smile.png"}
+	task_count += 1
+	tasks[task_count] = {material = &spheres[2].mat, path = "assets/ball.png"}
+	task_count += 1
+	tasks[task_count] = {material = &surfaces[0].mat, path = WATER_TEXTURE_PATH, floor = true}
+	task_count += 1
+
+	// keep any face the scene deliberately left on a non-texture shader
+	// (for example Plain_Color_Shader) instead of loading a texture over it.
+	for face in Cube_Face {
+		#partial switch face_shader in skybox[face].shader {
+		case Texture_Shader:
+			tasks[task_count] = {material = &skybox[face], path = SKYBOX_PATHS[face]}
+			task_count += 1
+		}
+	}
+	task_slice := tasks[:task_count]
+
+	// decode the independent textures in parallel with a bounded pool,
+	// sized like the render workers (logical cores minus one) and capped
+	// at the number of tasks.
+	// stb_image loads are safe to run concurrently here: its failure reason
+	// is thread-local, its decode state is per call, and its global load
+	// flags are never changed after startup. the default heap allocator and
+	// the mutex-guarded tracking allocator are both thread-safe. the pool
+	// is finished and destroyed before returning, so no worker can touch a
+	// material once rendering starts. web builds bind serially instead.
+	when ODIN_OS == .JS {
+		for &task in task_slice {
+			bind_texture_task(&task)
+		}
+	} else {
+		pool: thread.Pool
+		thread.pool_init(&pool, context.allocator, min(render_worker_count(), len(task_slice)))
+		thread.pool_start(&pool)
+		for &task, i in task_slice {
+			thread.pool_add_task(&pool, context.allocator, decode_texture_task, &task, i)
+		}
+		thread.pool_finish(&pool)
+		for _ in 0 ..< thread.pool_num_done(&pool) {
+			thread.pool_pop_done(&pool)
+		}
+		thread.pool_destroy(&pool)
+	}
+
+	for &task in task_slice {
+		if !task.ok {
+			log.errorf("could not load texture %s", task.path)
+			scene_log(.ERROR, fmt.tprintf("texture load failed: %s", task.path))
+			continue
+		}
+
+		texture_width, texture_height := 0, 0
+		#partial switch shader in task.material.shader {
+		case Texture_Shader:
+			texture_width = shader.width
+			texture_height = shader.height
+		}
+		scene_log(
+			.INFO,
+			fmt.tprintf("texture loaded: %s (%dx%d)", task.path, texture_width, texture_height),
+		)
+
+		if task.floor && !task.normal_ok {
+			log.errorf("could not load floor normal map %s", WATER_NORMAL_PATH)
+			scene_log(.ERROR, fmt.tprintf("texture load failed: %s", WATER_NORMAL_PATH))
+		} else if task.floor {
+			scene_log(.INFO, fmt.tprintf("texture loaded: %s", WATER_NORMAL_PATH))
+		}
+	}
+}
+
+// free_pending_screen removes the pending image. call it only while no
+// render job is active, so no worker can still write into the pixel list.
+free_pending_screen :: proc() {
+	if g_pending_screen_tex.id != 0 {
+		rl.UnloadTexture(g_pending_screen_tex)
+	}
+	g_pending_screen_tex = {}
+	delete(g_pending_screen_data)
+	g_pending_screen_data = nil
+}
+
+create_pending_screen :: proc(width, height: i32) -> bool {
+	free_pending_screen()
+
+	pixel_count := int(width) * int(height)
+	pending_data := make([]rl.Color, pixel_count)
+	pending_image := screen_image_for(pending_data, int(width), int(height))
+	pending_texture := rl.LoadTextureFromImage(pending_image)
+	if pending_texture.id == 0 {
+		delete(pending_data)
+		scene_log(.ERROR, fmt.tprintf("screen texture creation failed: %dx%d", width, height))
+		return false
+	}
+
+	apply_viewport_filter_to_texture(pending_texture)
+	g_pending_screen_data = pending_data
+	g_pending_screen_tex = pending_texture
+	scene_log(
+		.INFO,
+		fmt.tprintf(
+			"render size change: %dx%d to %dx%d",
+			g_screen_tex.width,
+			g_screen_tex.height,
+			width,
+			height,
+		),
+	)
+	return true
+}
+
+finish_pending_screen_resize :: proc() {
+	if g_pending_screen_tex.id == 0 || !g_render_completed {
+		return
+	}
+
+	// the pending image becomes the shown image now. its render job holds the shown camera values.
+	gizmo_capture_shown_view()
+
+	previous_texture := g_screen_tex
+	previous_data := g_screen_data
+	g_screen_tex = g_pending_screen_tex
+	g_screen_data = g_pending_screen_data
+	g_pending_screen_tex = {}
+	g_pending_screen_data = nil
+	g_render_completed = false
+	// the new shown texture holds the full image. no preview rect applies.
+	g_render_preview_width = 0
+	g_render_preview_height = 0
+	apply_viewport_filter_to_texture(g_screen_tex)
+
+	if previous_texture.id != 0 {
+		rl.UnloadTexture(previous_texture)
+	}
+	delete(previous_data)
+	scene_log(
+		.INFO,
+		fmt.tprintf("render size applied: %dx%d", g_screen_tex.width, g_screen_tex.height),
+	)
+}
+
+start_progressive_render :: proc() {
+	render_width := int(render_settings.render_width)
+	render_height := int(render_settings.render_height)
+	pixel_data := g_screen_data
+	texture := g_screen_tex
+	if g_pending_screen_tex.id != 0 {
+		pixel_data = g_pending_screen_data
+		texture = g_pending_screen_tex
+		render_width = int(texture.width)
+		render_height = int(texture.height)
+	}
+
+	if texture.id == 0 || len(pixel_data) != render_width * render_height {
+		scene_log(.ERROR, "render start failed: screen image is not ready")
+		return
+	}
+
+	screen_plane := get_screen_plane(
+		f32(render_width) / f32(render_height),
+		render_settings.field_of_view_degrees,
+	)
+	progressive_render_start(
+		pixel_data,
+		screen_plane,
+		render_width,
+		render_height,
+		BACKGROUND_COLOR,
+		texture,
+	)
+
+	// a job that renders the shown texture defines the shown camera values.
+	// a pending job keeps the old shown values until the pending image replaces it.
+	if g_pending_screen_tex.id == 0 {
+		gizmo_capture_shown_view()
+	}
+}
+
+apply_render_settings :: proc(requested_settings: Render_Settings) {
+	settings := requested_settings
+	limited_width, limited_height := limited_render_size(settings.render_width, settings.render_height)
+	if limited_width != settings.render_width || limited_height != settings.render_height {
+		scene_log(
+			.WARNING,
+			fmt.tprintf(
+				"render size limited: %dx%d to %dx%d",
+				settings.render_width,
+				settings.render_height,
+				limited_width,
+				limited_height,
+			),
+		)
+	}
+	settings.render_width = limited_width
+	settings.render_height = limited_height
+
+	// a size change also changes the pixel buffers and the texture. do
+	// such a change only while no render job is active.
+	if g_render_job.active {
+		g_deferred_render_settings = settings
+		g_deferred_render_settings_valid = true
+		return
+	}
+
+	pending_matches_size := g_pending_screen_tex.id != 0 &&
+		g_pending_screen_tex.width == limited_width &&
+		g_pending_screen_tex.height == limited_height
+	size_differs_from_shown := g_screen_tex.id != 0 &&
+		(g_screen_tex.width != limited_width || g_screen_tex.height != limited_height)
+
+	if size_differs_from_shown && !pending_matches_size {
+		if !create_pending_screen(limited_width, limited_height) {
+			return
+		}
+	} else if !size_differs_from_shown && g_pending_screen_tex.id != 0 && !pending_matches_size {
+		// the request returned to the shown size. drop the pending image
+		// so the next render uses the shown image again.
+		free_pending_screen()
+	}
+
+	render_settings = settings
+	g_render_restart_requested = false
+	g_render_cancelled = false
+
+	// do not clear the buffer or upload a blank texture. a preview stage
+	// uploads only its own rect. the full stage traces one ray for each
+	// pixel and uploads the whole texture once it is complete. a
+	// non-progressive job has the full stage only. a size change renders
+	// into the pending texture and the shown texture stays in place
+	// until finish_pending_screen_resize runs.
+	start_progressive_render()
 }
 
 @(export)
@@ -322,8 +870,8 @@ game_force_restart :: proc() -> bool {
 	return rl.IsKeyPressed(.F6)
 }
 
-// In a web build, this is called when browser changes size. Remove the
-// `rl.SetWindowSize` call if you don't want a resizable game.
+// in a web build, this procedure runs when the browser changes size. remove the
+// `rl.SetWindowSize` call if you do not want a resizable game.
 game_parent_window_size_changed :: proc(w, h: int) {
 	rl.SetWindowSize(i32(w), i32(h))
 }

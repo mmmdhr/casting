@@ -51,7 +51,7 @@ Sphere :: struct {
 	using _:         GameObject,
 	mat:             Material,
 	radius:          f32,
-	rotation:        rl.Vector3, // euler angles in degrees
+	rotation:        rl.Vector3, // euler angles in degrees.
 	uv_projection:   Sphere_UV_Projection,
 	rotation_matrix: l.Matrix3f32,
 }
@@ -86,7 +86,7 @@ euler_rotation_matrix :: proc(rotation_degrees: rl.Vector3) -> l.Matrix3f32 {
 		m.to_radians(rotation_degrees.y),
 		m.to_radians(rotation_degrees.z),
 	}
-	// local-to-world rotation order is z-y-x
+	// the local-to-world rotation order is z-y-x.
 	return l.matrix3_from_euler_angles(rotation.z, rotation.y, rotation.x, .ZYX)
 }
 
@@ -97,7 +97,7 @@ local_to_world_vector :: proc(rotation_degrees, vector: rl.Vector3) -> rl.Vector
 
 world_to_local_vector :: proc(rotation_degrees, vector: rl.Vector3) -> rl.Vector3 {
 	rotation_mat := euler_rotation_matrix(rotation_degrees)
-	// for an orthonormal rotation basis, r^-1 = r^t
+	// for an orthonormal rotation matrix, the inverse equals the transpose.
 	return l.matrix_mul_vector(l.transpose(rotation_mat), vector)
 }
 
@@ -109,17 +109,22 @@ equirectangular_uv :: proc(direction: rl.Vector3) -> rl.Vector2 {
 	}
 }
 
-sphere_uv_basis :: proc(n: rl.Vector3, projection: Sphere_UV_Projection) -> (tangent, bitangent: rl.Vector3) {
+sphere_uv_basis :: proc(
+	n: rl.Vector3,
+	projection: Sphere_UV_Projection,
+) -> (
+	tangent, bitangent: rl.Vector3,
+) {
 	u_gradient, v_gradient: rl.Vector3
 	switch projection {
 	case .ORTHOGRAPHIC:
 		u_gradient = rl.Vector3{0, 1, 0} - n.y * n
 		v_gradient = rl.Vector3{0, 0, -1} + n.z * n
 	case .EQUIRECTANGULAR:
-		radial := m.sqrt(n.x*n.x + n.y*n.y)
+		radial := m.sqrt(n.x * n.x + n.y * n.y)
 		if radial > 1e-6 {
 			u_gradient = rl.Vector3{-n.y, n.x, 0}
-			v_gradient = rl.Vector3{n.z*n.x/radial, n.z*n.y/radial, -radial}
+			v_gradient = rl.Vector3{n.z * n.x / radial, n.z * n.y / radial, -radial}
 		} else {
 			u_gradient = rl.Vector3{0, 1, 0}
 			v_gradient = rl.Vector3{0, 0, -1}
@@ -144,7 +149,7 @@ sphere_uv_basis :: proc(n: rl.Vector3, projection: Sphere_UV_Projection) -> (tan
 }
 
 compile_scene :: proc() {
-	// use explicit addresses: the debug dll can update copies in reference loops.
+	// use explicit addresses. the debug dynamic library can update copies in reference loops.
 	for i in 0 ..< len(spheres) {
 		sp := &spheres[i]
 		sp.rotation_matrix = euler_rotation_matrix(sp.rotation)
@@ -242,7 +247,7 @@ matrix3_replace_column :: proc(base: l.Matrix3f32, column: int, values: [3]f32) 
 }
 
 ray_intersects_triangle :: proc(triangle: Triangle, origin, dir: rl.Vector3) -> Intersection {
-	// "fundamentals of computer graphics", chapter 4
+	// "fundamentals of computer graphics", chapter 4.
 	a := triangle.pos[0]
 	bma := triangle.edge_b
 	cma := triangle.edge_c
@@ -295,8 +300,8 @@ ray_intersects_cone :: proc(cone: Cone, origin, dir: rl.Vector3) -> Intersection
 	slope := cone.radius / cone.height
 	slope_squared := slope * slope
 
-	// near the apex, cancellation in the discriminant can move the hit
-	// inside the cone by more than the shadow bias.
+	// near the apex, cancellation in the discriminant can move the hit inside the cone.
+	// the move can be larger than the shadow bias.
 	ox, oy := f64(local_origin.x), f64(local_origin.y)
 	dx, dy, dz := f64(local_dir.x), f64(local_dir.y), f64(local_dir.z)
 	h := f64(cone.height) - f64(local_origin.z)
@@ -318,7 +323,7 @@ ray_intersects_cone :: proc(cone: Cone, origin, dir: rl.Vector3) -> Intersection
 		discriminant := b * b - 4 * a * c
 		if discriminant >= 0 {
 			sqrt_discriminant := m.sqrt(discriminant)
-			roots := [2]f32{
+			roots := [2]f32 {
 				f32((-b - sqrt_discriminant) / (2 * a)),
 				f32((-b + sqrt_discriminant) / (2 * a)),
 			}
@@ -489,7 +494,7 @@ material_of :: proc(object: GameObjectPtr) -> Material {
 	return material
 }
 
-// a zero mask keeps the full scene for shadows and reflections.
+// a zero cull mask keeps the full scene for shadows and reflections.
 Cull_Mask :: struct {
 	sphere:   [len(spheres)]bool,
 	surface:  [len(surfaces)]bool,
@@ -602,6 +607,6 @@ ray_occluded :: proc(origin, dir: rl.Vector3, limit: f32) -> bool {
 	return object != nil
 }
 
-// TODO: cylinders and cones
-// TODO: triangle/polygon support
-// TODO: OBJ support
+// todo: add cylinders and cones.
+// todo: add triangle and polygon support.
+// todo: add obj file support.

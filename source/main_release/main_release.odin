@@ -1,5 +1,5 @@
 /*
-For making a release exe that does not use hot reload.
+make a release executable. the executable does not use hot reload.
 */
 
 package main_release
@@ -15,7 +15,7 @@ _ :: mem
 USE_TRACKING_ALLOCATOR :: #config(USE_TRACKING_ALLOCATOR, false)
 
 main :: proc() {
-	// Set working dir to dir of executable.
+	// set the working directory to the directory of the executable.
 	exe_path := os.args[0]
 	exe_dir := filepath.dir(string(exe_path))
 	os.set_working_directory(exe_dir)
@@ -63,7 +63,7 @@ main :: proc() {
 	}
 }
 
-// make game use good GPU on laptops etc
+// request a high performance graphics processor on portable computers.
 
 @(export)
 NvOptimusEnablement: u32 = 1

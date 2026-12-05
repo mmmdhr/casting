@@ -1,10 +1,14 @@
 package game
 
+import "core:image"
 import m "core:math"
 import l "core:math/linalg"
-import "core:c"
+import "core:mem"
 import rl "vendor:raylib"
-import stbi "vendor:stb/image"
+
+// the png and jpeg loaders register at package start.
+import _ "core:image/jpeg"
+import _ "core:image/png"
 
 Plain_Color_Shader :: struct {
 	color: rl.Color,
@@ -91,90 +95,196 @@ sample_skybox :: proc(d: rl.Vector3, fallback: rl.Color) -> rl.Color {
 	return material_color(mat, rl.Vector2{(u + 1) * 0.5, (v + 1) * 0.5})
 }
 
+// load one png or jpeg file as owned rgba bytes. decode in a local scratch arena.
+// free the arena at return, also on bad files. the pixels use the caller allocator.
+// each call has its own arena and context. parallel calls share no state.
 texture_load_rgba :: proc(path: cstring) -> (width, height: int, data: []rl.Color, ok: bool) {
-	file_data, loaded := read_entire_file(string(path))
-	if !loaded || len(file_data) == 0 {
-		return
-	}
-	defer delete(file_data)
-
-	raw_width, raw_height, channels: c.int
-	raw := stbi.load_from_memory(
-		&file_data[0],
-		c.int(len(file_data)),
-		&raw_width,
-		&raw_height,
-		&channels,
-		4,
-	)
-	if raw == nil {
-		return
-	}
-	defer stbi.image_free(raw)
-
-	width = int(raw_width)
-	height = int(raw_height)
-	if width <= 0 || height <= 0 {
+	if path == nil {
 		return
 	}
 
-	data = make([]rl.Color, width * height)
-	for y in 0 ..< height {
-		for x in 0 ..< width {
-			i := (y * width + x) * 4
-			data[y * width + x] = rl.Color{raw[i], raw[i + 1], raw[i + 2], raw[i + 3]}
+	alloc := context.allocator
+
+	bytes, loaded := read_entire_file(string(path), alloc)
+	defer delete(bytes, alloc)
+
+	if !loaded || len(bytes) == 0 {
+		return
+	}
+
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena, alloc, alloc)
+	defer mem.dynamic_arena_destroy(&arena)
+	arena_alloc := mem.dynamic_arena_allocator(&arena)
+
+	saved_alloc := context.allocator
+	saved_temp := context.temp_allocator
+	defer {
+		context.allocator = saved_alloc
+		context.temp_allocator = saved_temp
+	}
+
+	context.allocator = arena_alloc
+	context.temp_allocator = arena_alloc
+
+	// alpha_add_if_missing gives four channels per pixel. alpha is not dropped or blended.
+	img, err := image.load_from_bytes(bytes, {.alpha_add_if_missing}, arena_alloc)
+	defer image.destroy(img, arena_alloc)
+
+	if err != nil || img == nil {
+		return
+	}
+
+	src_w := img.width
+	src_h := img.height
+
+	if src_w <= 0 || src_h <= 0 {
+		return
+	}
+
+	if src_w > max(int) / src_h {
+		return
+	}
+
+	count := src_w * src_h
+
+	chan_bytes := 1
+
+	if img.depth == 16 {
+		chan_bytes = 2
+	} else if img.depth != 8 {
+		return
+	}
+
+	// accept four channels only. a four-component jpeg would give five channels with alpha.
+	// reject it here. do not copy wrong pixels.
+	if img.channels != 4 {
+		return
+	}
+
+	if count > max(int) / (4 * chan_bytes) {
+		return
+	}
+
+	byte_count := count * 4 * chan_bytes
+	src_all := img.pixels.buf[:]
+
+	if len(src_all) < byte_count {
+		return
+	}
+
+	src := src_all[:byte_count]
+
+	out, alloc_err := make([]rl.Color, count, alloc)
+
+	if alloc_err != nil {
+		return
+	}
+
+	if chan_bytes == 1 {
+		// the pixel bytes have the same layout as one rl.Color per pixel.
+		mem.copy(raw_data(out), raw_data(src), byte_count)
+	} else {
+		// a 16 bit value keeps its high byte, as the old decoder did.
+		vals := mem.slice_data_cast([]u16, src)
+
+		for i in 0 ..< count {
+			off := i * 4
+			out[i] = rl.Color{
+				u8(vals[off] >> 8),
+				u8(vals[off + 1] >> 8),
+				u8(vals[off + 2] >> 8),
+				u8(vals[off + 3] >> 8),
+			}
 		}
 	}
+
+	width = src_w
+	height = src_h
+	data = out
 	ok = true
 	return
 }
 
-// keep an owned rgba copy after releasing the decoded image.
+// load first. a good load frees the old pixels and clears the old normal map.
+// a bad load keeps the old texture and does not leak the old pixels.
 texture_shader_bind :: proc(shader: ^Texture_Shader, path: cstring) -> bool {
-	texture_shader_unbind(shader)
-	width, height, data, ok := texture_load_rgba(path)
+	if shader == nil {
+		return false
+	}
+
+	w, h, data, ok := texture_load_rgba(path)
+
 	if !ok {
 		return false
 	}
-	shader.width = width
-	shader.height = height
-	shader.data = data
-	shader.uv_scale = {1, 1}
-	return ok
+
+	delete(shader.data)
+	delete(shader.normal_data)
+
+	shader^ = Texture_Shader{
+		width     = w,
+		height    = h,
+		data      = data,
+		uv_scale  = {1, 1},
+		filter    = .NEAREST,
+	}
+	return true
 }
 
-// bind a tangent-space normal map after the base color texture.
+// load first. a good load frees the old normal pixels.
+// a bad load keeps the old normal map.
 texture_shader_bind_normal_map :: proc(
 	shader: ^Texture_Shader,
 	path: cstring,
 	strength: f32 = 1,
 ) -> bool {
-	delete(shader.normal_data)
-	shader.normal_width = 0
-	shader.normal_height = 0
-	shader.normal_strength = 0
+	if shader == nil {
+		return false
+	}
 
-	width, height, data, ok := texture_load_rgba(path)
+	w, h, data, ok := texture_load_rgba(path)
+
 	if !ok {
 		return false
 	}
-	shader.normal_width = width
-	shader.normal_height = height
+
+	delete(shader.normal_data)
+
+	shader.normal_width = w
+	shader.normal_height = h
 	shader.normal_data = data
 	shader.normal_strength = m.max(0, strength)
 	return true
 }
 
 material_bind_texture :: proc(material: ^Material, path: cstring) -> bool {
-	shader: Texture_Shader
-	if !texture_shader_bind(&shader, path) {
+	if material == nil {
 		return false
 	}
-	material.shader = shader
+
+	// bind through a texture shader. a bad load then keeps the old pixels.
+	// plain and checkerboard shaders hold no pixels.
+	#partial switch &current_shader in material.shader {
+	case Texture_Shader:
+		return texture_shader_bind(&current_shader, path)
+	}
+
+	new_shader: Texture_Shader
+
+	if !texture_shader_bind(&new_shader, path) {
+		return false
+	}
+
+	material.shader = new_shader
 	return true
 }
 
 material_bind_normal_map :: proc(material: ^Material, path: cstring, strength: f32 = 1) -> bool {
+	if material == nil {
+		return false
+	}
+
 	#partial switch &shader in material.shader {
 	case Texture_Shader:
 		return texture_shader_bind_normal_map(&shader, path, strength)
@@ -182,14 +292,22 @@ material_bind_normal_map :: proc(material: ^Material, path: cstring, strength: f
 	return false
 }
 
-// detaches the texture from the shader and frees its pixel memory.
+// detach the texture from the shader and free its pixel memory.
 texture_shader_unbind :: proc(shader: ^Texture_Shader) {
+	if shader == nil {
+		return
+	}
+
 	delete(shader.data)
 	delete(shader.normal_data)
 	shader^ = Texture_Shader{}
 }
 
 material_unbind_texture :: proc(material: ^Material) {
+	if material == nil {
+		return
+	}
+
 	#partial switch &shader in material.shader {
 	case Texture_Shader:
 		texture_shader_unbind(&shader)
@@ -267,8 +385,7 @@ texture_sample_data :: proc(
 	v := uv.y - m.floor(uv.y)
 
 	if filter == .BILINEAR {
-		// interpolate the four texels around the sample point, which sits
-		// half a texel off the integer grid; wrap neighbors across edges.
+		// blend the four texels at the sample point. wrap texels at the edges.
 		fx := u * f32(width) - 0.5
 		fy := v * f32(height) - 0.5
 		x0 := int(m.floor(fx))

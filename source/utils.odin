@@ -1,4 +1,4 @@
-// Wraps os.read_entire_file and os.write_entire_file, but they also work with emscripten.
+// wrap os.read_entire_file and os.write_entire_file. the wrapped procedures also work with emscripten.
 
 package game
 

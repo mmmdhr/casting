@@ -1,8 +1,9 @@
 /*
-This logger is largely a copy of the console logger in `core:log`, but it uses
-emscripten's `puts` proc to write into he console of the web browser.
+this logger is mostly a copy of the console logger in core:log.
+this logger uses the puts procedure from emscripten.
+puts writes text to the console of the web browser.
 
-This is more or less identical to the logger in Aronicu's repository:
+the logger is almost identical to the logger in the aronicu repository:
 https://github.com/Aronicu/Raylib-WASM/tree/main
 */
 
@@ -19,8 +20,7 @@ create_emscripten_logger :: proc (lowest := log.Level.Debug, opt := Emscripten_L
 	return log.Logger{data = nil, procedure = logger_proc, lowest_level = lowest, options = opt}
 }
 
-// This create's a binding to `puts` which will be linked in as part of the
-// emscripten runtime.
+// create a binding to puts. the emscripten runtime links puts into the program.
 @(default_calling_convention = "c")
 foreign {
 	puts :: proc(buffer: cstring) -> c.int ---

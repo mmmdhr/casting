@@ -24,20 +24,229 @@
 			margin-right: auto;
 			display: block;
 		}
+		#web-threads-warning {
+			color: #ffd75e;
+			font-family: system-ui, sans-serif;
+			padding: 12px;
+			text-align: center;
+		}
 	</style>
 </head>
 <body>
+	<div id="web-threads-warning" hidden></div>
 	<canvas class="game_canvas" id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1" onmousedown="event.target.focus()" onkeydown="event.preventDefault()"></canvas>
 	<script type="text/javascript" src="odin.js"></script>
 	<script>
 		var odinMemoryInterface = new odin.WasmMemoryInterface();
 		odinMemoryInterface.setIntSize(4);
 		var odinImports = odin.setupDefaultImports(odinMemoryInterface);
+		// emscripten passes the memory as an import, not an export.
+		// the web font builder needs it to write the atlas pixels.
+		var castingWasmMemory = null;
 
-		// The Module is used as configuration for emscripten.
+		// wasm workers need a cross-origin isolated page. without the
+		// isolation headers the shared memory cannot start, so say what
+		// to do instead of showing a silent black page.
+		window.__webThreadsStatus = {
+			crossOriginIsolated: window.crossOriginIsolated === true,
+			hardwareConcurrency: navigator.hardwareConcurrency || 0,
+			progressiveParam: null
+		};
+		function showWebThreadsWarning(text) {
+			var element = document.getElementById("web-threads-warning");
+			if (element) {
+				element.textContent = text;
+				element.hidden = false;
+			}
+			console.warn(text);
+		}
+		if (!window.crossOriginIsolated) {
+			showWebThreadsWarning("Web workers need cross-origin isolation. Serve this page with Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp (see serve_web.py), then reload.");
+		}
+
+		// Draw the browser system sans font into a glyph atlas here.
+		// This runs before main_start, on the main thread only.
+		// The codepoint list matches the file font list in gui.odin.
+		// It covers basic latin, latin-1, and cyrillic.
+		// Each glyph cell scan finds the ink box, so offsets follow
+		// the real pixels and not a guessed font metric.
+		// The advance comes from measureText at the raster size.
+		// The odin side scales all values to the gui font size.
+		// Any failure drops the partial data and keeps the default font.
+		function buildCastingWebFont(exports) {
+			var status = {
+				ok: false,
+				font: "system-ui, sans-serif",
+				rasterSize: 0,
+				baselineFromTop: 0,
+				count: 0,
+				atlasWidth: 0,
+				atlasHeight: 0,
+				error: null
+			};
+			window.__webFontStatus = status;
+			if (!exports || typeof exports.web_font_begin !== "function" ||
+					typeof exports.web_font_add_glyph !== "function") {
+				status.error = "web font exports missing";
+				return;
+			}
+			var begun = false;
+			try {
+				var rasterSize = 48;
+				var pad = 4;
+				var atlasMaxWidth = 1024;
+				var codepoints = [];
+				function addRange(first, last) {
+					for (var cp = first; cp <= last; cp++) codepoints.push(cp);
+				}
+				addRange(32, 126);
+				addRange(160, 255);
+				addRange(1040, 1103);
+				[1025, 1105, 8211, 8212, 8216, 8217, 8220, 8221, 8226, 8230].forEach(function(cp) {
+					codepoints.push(cp);
+				});
+
+				var cellSize = 128;
+				var penX = 32;
+				var penY = 64;
+				var cell = document.createElement("canvas");
+				cell.width = cellSize;
+				cell.height = cellSize;
+				var ctx = cell.getContext("2d", { willReadFrequently: true });
+				ctx.font = rasterSize + "px system-ui, sans-serif";
+				ctx.textAlign = "left";
+				ctx.textBaseline = "alphabetic";
+				ctx.fillStyle = "#ffffff";
+
+				// The baseline sits one font ascent below the line top.
+				// A bad probe value falls back to three quarters of the size.
+				var baselineFromTop = Math.round(rasterSize * 0.75);
+				var probe = ctx.measureText("Hg");
+				if (probe.fontBoundingBoxAscent > 0) {
+					var ascent = Math.round(probe.fontBoundingBoxAscent);
+					if (ascent >= rasterSize * 0.6 && ascent <= rasterSize) baselineFromTop = ascent;
+				}
+
+				var glyphs = [];
+				for (var gi = 0; gi < codepoints.length; gi++) {
+					var cp = codepoints[gi];
+					var ch = String.fromCodePoint(cp);
+					var advance = Math.round(ctx.measureText(ch).width);
+					ctx.clearRect(0, 0, cellSize, cellSize);
+					ctx.fillText(ch, penX, penY);
+					var pixels = ctx.getImageData(0, 0, cellSize, cellSize).data;
+					var minX = cellSize, minY = cellSize, maxX = -1, maxY = -1;
+					for (var y = 0; y < cellSize; y++) {
+						var row = y * cellSize * 4;
+						for (var x = 0; x < cellSize; x++) {
+							if (pixels[row + x * 4 + 3] > 0) {
+								if (x < minX) minX = x;
+								if (x > maxX) maxX = x;
+								if (y < minY) minY = y;
+								if (y > maxY) maxY = y;
+							}
+						}
+					}
+					if (maxX < 0) {
+						glyphs.push({ cp: cp, advance: advance, offsetX: 0, offsetY: 0, w: 0, h: 0, ink: null });
+						continue;
+					}
+					var inkW = maxX - minX + 1;
+					var inkH = maxY - minY + 1;
+					var ink = new Uint8ClampedArray(inkW * inkH * 4);
+					for (var iy = 0; iy < inkH; iy++) {
+						var srcRow = ((minY + iy) * cellSize + minX) * 4;
+						ink.set(pixels.subarray(srcRow, srcRow + inkW * 4), iy * inkW * 4);
+					}
+					glyphs.push({
+						cp: cp,
+						advance: advance,
+						// ink left from the pen, minus the atlas pad.
+						offsetX: (minX - penX) - pad,
+						// ink top from the line top, minus the atlas pad.
+						offsetY: (baselineFromTop - (penY - minY)) - pad,
+						w: inkW + pad * 2,
+						h: inkH + pad * 2,
+						ink: ink,
+						inkW: inkW,
+						inkH: inkH
+					});
+				}
+
+				// Shelf pack keeps the code short. The pad stops
+				// bilinear sampling from bleeding in neighbor ink.
+				var atlasWidth = atlasMaxWidth;
+				var packX = pad;
+				var packY = pad;
+				var rowHeight = 0;
+				for (var pi = 0; pi < glyphs.length; pi++) {
+					var glyph = glyphs[pi];
+					if (glyph.w > 0 && packX + glyph.w > atlasWidth - pad) {
+						packX = pad;
+						packY += rowHeight + pad;
+						rowHeight = 0;
+					}
+					glyph.recX = packX;
+					glyph.recY = packY;
+					packX += glyph.w + pad;
+					if (glyph.h > rowHeight) rowHeight = glyph.h;
+				}
+				var neededHeight = packY + rowHeight + pad;
+				var atlasHeight = 1;
+				while (atlasHeight < neededHeight) atlasHeight *= 2;
+
+				// White rgb lets the raylib tint color the glyph.
+				// The canvas alpha stays the ink coverage.
+				var atlas = new Uint8Array(atlasWidth * atlasHeight * 4);
+				for (var ai = 0; ai < glyphs.length; ai++) {
+					var item = glyphs[ai];
+					if (!item.ink) continue;
+					for (var ay = 0; ay < item.inkH; ay++) {
+						var dstRow = ((item.recY + pad + ay) * atlasWidth + item.recX + pad) * 4;
+						var srcRow2 = ay * item.inkW * 4;
+						for (var ax = 0; ax < item.inkW; ax++) {
+							var dst = dstRow + ax * 4;
+							atlas[dst] = 255;
+							atlas[dst + 1] = 255;
+							atlas[dst + 2] = 255;
+							atlas[dst + 3] = item.ink[srcRow2 + ax * 4 + 3];
+						}
+					}
+				}
+
+				var pixelsPtr = exports.web_font_begin(glyphs.length, rasterSize, atlasWidth, atlasHeight);
+				if (!pixelsPtr) throw new Error("web_font_begin failed");
+				begun = true;
+				var memoryObject = castingWasmMemory;
+				if (!memoryObject && typeof wasmMemory !== "undefined") memoryObject = wasmMemory;
+				if (!memoryObject) throw new Error("wasm memory missing");
+				var memoryView = new Uint8Array(memoryObject.buffer, pixelsPtr, atlas.length);
+				memoryView.set(atlas);
+				for (var wi = 0; wi < glyphs.length; wi++) {
+					var done = glyphs[wi];
+					exports.web_font_add_glyph(wi, done.cp, done.advance, done.offsetX, done.offsetY, done.recX, done.recY, done.w, done.h);
+				}
+				begun = false;
+				status.ok = true;
+				status.rasterSize = rasterSize;
+				status.baselineFromTop = baselineFromTop;
+				status.count = glyphs.length;
+				status.atlasWidth = atlasWidth;
+				status.atlasHeight = atlasHeight;
+				status.resolvedFont = ctx.font;
+				console.log("web font ready: " + ctx.font + ", glyphs " + glyphs.length + ", atlas " + atlasWidth + "x" + atlasHeight);
+			} catch (err) {
+				if (begun && typeof exports.web_font_abort === "function") exports.web_font_abort();
+				status.error = String(err);
+				console.warn("web font failed, keeping the raylib default font: " + err);
+			}
+		}
+
+		// module holds the emscripten configuration.
 		var Module = {
-			// This is called by emscripten when it starts up.
+			// emscripten calls this at startup.
 			instantiateWasm: (imports, successCallback) => {
+				if (imports && imports.env) castingWasmMemory = imports.env.memory || castingWasmMemory;
 				const newImports = {
 					...odinImports,
 					...imports
@@ -47,19 +256,40 @@
 					var e = output.instance.exports;
 					odinMemoryInterface.setExports(e);
 					odinMemoryInterface.setMemory(e.memory);
-					return successCallback(output.instance);
+					// pass the module too. the pthread pool needs it to
+					// start the workers. they never run main_start.
+					return successCallback(output.instance, output.module);
+				}).catch(function(err) {
+					// the workers never run main_start. the main thread
+					// starts the app here, and a failed start stays visible.
+					showWebThreadsWarning("The web build could not start: " + err + ". If this page is not cross-origin isolated, serve it with the headers in serve_web.py, then reload.");
 				});
 			},
-			// This happens a bit after `instantiateWasm`, when everything is
-			// done setting up. At that point we can run code.
+			// this runs after instantiateWasm setup. code can run here.
 			onRuntimeInitialized: () => {
 				var e = wasmExports;
 
-				// Calls any procedure marked with @init
+				// call all @init procedures.
 				e._start();
 
-				// See source/main_web/main_web.odin for main_start,
-				// main_update and main_end.
+				// the workers must not do this. the main thread only
+				// writes wasm memory here, before the app starts.
+				buildCastingWebFont(e);
+
+				// the page may select the render mode before the first
+				// job starts. use ?progressive=0 or ?progressive=1.
+				var progressiveParam = new URLSearchParams(window.location.search).get('progressive');
+				window.__webThreadsStatus.progressiveParam = progressiveParam;
+				if (progressiveParam !== null && typeof e.web_set_progressive_render === 'function') {
+					e.web_set_progressive_render(progressiveParam === '0' ? 0 : 1);
+				}
+
+				// the odin pool sizes itself from the browser core count.
+				if (typeof e.web_threads_set_hardware_concurrency === 'function') {
+					e.web_threads_set_hardware_concurrency(navigator.hardwareConcurrency || 2);
+				}
+
+				// see main_start, main_update, and main_end in source/main_web/main_web.odin.
 				e.main_start();
 
 				function send_resize() {
@@ -71,17 +301,16 @@
 					send_resize();
 				}, true);
 
-				// This can probably be done better: Ideally we'd feed the
-				// initial size to `main_start`. But there seems to be a
-				// race condition. `canvas` doesn't have it's correct size yet.
+				// ideally feed the initial size to main_start here.
+				// canvas may not have the correct size yet. this is a race.
 				send_resize();
 
-				// Runs the "main loop".
+				// run the main loop.
 				function do_main_update() {
 					if (!e.main_update()) {
 						e.main_end();
 
-						// Calls procedures marked with @fini
+						// call all @fini procedures.
 						e._end();
 						return;
 					}
@@ -98,7 +327,7 @@
 					console.log(text);
 					if (element) {
 					  element.value += text + "\n";
-					  element.scrollTop = element.scrollHeight; // focus on bottom
+					  element.scrollTop = element.scrollHeight; // keep the bottom visible.
 					}
 				};
 			})(),
@@ -108,7 +337,7 @@
 		};
 	</script>
 
-	<!-- Emscripten injects its javascript here -->
+	<!-- emscripten injects javascript here. -->
 	{{{ SCRIPT }}}
 </body>
 </html>

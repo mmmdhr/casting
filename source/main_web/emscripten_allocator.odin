@@ -1,7 +1,7 @@
 /*
-This allocator uses the malloc, calloc, free and realloc procs that emscripten
-exposes in order to allocate memory. Just like Odin's default heap allocator
-this uses proper alignment, so that maps and simd works.
+this allocator uses the malloc, calloc, free, and realloc procedures from emscripten.
+like the default heap allocator in odin, this allocator uses correct alignment.
+correct alignment permits maps and simd operations.
 */
 
 package main_web
@@ -10,8 +10,7 @@ import "core:mem"
 import "core:c"
 import "base:intrinsics"
 
-// This will create bindings to emscripten's implementation of libc
-// memory allocation features.
+// create bindings to the memory allocation procedures in the emscripten libc implementation.
 @(default_calling_convention = "c")
 foreign {
 	calloc  :: proc(num, size: c.size_t) -> rawptr ---
@@ -32,9 +31,8 @@ emscripten_allocator_proc :: proc(
 	old_size: int,
 	location := #caller_location,
 ) -> (data: []byte, err: mem.Allocator_Error)  {
-	// These aligned alloc procs are almost indentical those in
-	// `_heap_allocator_proc` in `core:os`. Without the proper alignment you
-	// cannot use maps and simd features.
+	// these aligned allocation procedures are almost identical to _heap_allocator_proc in core:os.
+	// without correct alignment, maps and simd operations do not work.
 
 	aligned_alloc :: proc(size, alignment: int, zero_memory: bool, old_ptr: rawptr = nil) -> ([]byte, mem.Allocator_Error) {
 		a := max(alignment, align_of(rawptr))
@@ -45,8 +43,8 @@ emscripten_allocator_proc :: proc(
 			original_old_ptr := mem.ptr_offset((^rawptr)(old_ptr), -1)^
 			allocated_mem = realloc(original_old_ptr, c.size_t(space+size_of(rawptr)))
 		} else if zero_memory {
-			// calloc automatically zeros memory, but it takes a number + size
-			// instead of just size.
+			// calloc zeros memory automatically. calloc takes a count and a size.
+			// this allocator passes the full size as the count and one as the size.
 			allocated_mem = calloc(c.size_t(space+size_of(rawptr)), 1)
 		} else {
 			allocated_mem = malloc(c.size_t(space+size_of(rawptr)))
@@ -97,7 +95,7 @@ emscripten_allocator_proc :: proc(
 
 		bytes := aligned_resize(old_memory, old_size, size, alignment) or_return
 
-		// realloc doesn't zero the new bytes, so we do it manually.
+		// realloc does not zero the new bytes. zero the new bytes here.
 		if size > old_size {
 			new_region := raw_data(bytes[old_size:])
 			intrinsics.mem_zero(new_region, size - old_size)
