@@ -15,6 +15,12 @@ Checkerboard_Shader :: struct {
 	size:       f32, // cells per UV unit
 }
 
+// zero value keeps the old nearest-neighbor behavior.
+Texture_Filter :: enum {
+	NEAREST,
+	BILINEAR,
+}
+
 Texture_Shader :: struct {
 	width, height:               int,
 	data:                        []rl.Color,
@@ -22,6 +28,7 @@ Texture_Shader :: struct {
 	normal_data:                 []rl.Color,
 	normal_strength:             f32,
 	uv_scale:                    rl.Vector2,
+	filter:                      Texture_Filter,
 }
 
 Shader :: union {
@@ -202,6 +209,7 @@ sample_texture_normal :: proc(mat: Material, uv: rl.Vector2) -> rl.Vector3 {
 			shader.normal_width,
 			shader.normal_height,
 			uv * shader.uv_scale,
+			shader.filter,
 		)
 		result = rl.Vector3{
 			(f32(normal.r) / 127.5 - 1) * shader.normal_strength,
@@ -234,19 +242,60 @@ apply_normal_map :: proc(isc: Intersection, mat: Material) -> Intersection {
 	return result
 }
 
-// nearest-neighbor sampling with uv wrapping, so plane uvs in world
+// texture sampling with uv wrapping, so plane uvs in world
 // coordinates can be far from [0, 1].
 texture_sample :: proc(shader: Texture_Shader, uv: rl.Vector2) -> rl.Color {
-	return texture_sample_data(shader.data, shader.width, shader.height, uv * shader.uv_scale)
+	return texture_sample_data(
+		shader.data,
+		shader.width,
+		shader.height,
+		uv * shader.uv_scale,
+		shader.filter,
+	)
 }
 
-texture_sample_data :: proc(data: []rl.Color, width, height: int, uv: rl.Vector2) -> rl.Color {
+texture_sample_data :: proc(
+	data: []rl.Color,
+	width, height: int,
+	uv: rl.Vector2,
+	filter: Texture_Filter,
+) -> rl.Color {
 	if width <= 0 || height <= 0 || data == nil {
 		return rl.BLACK
 	}
 	u := uv.x - m.floor(uv.x)
 	v := uv.y - m.floor(uv.y)
+
+	if filter == .BILINEAR {
+		// interpolate the four texels around the sample point, which sits
+		// half a texel off the integer grid; wrap neighbors across edges.
+		fx := u * f32(width) - 0.5
+		fy := v * f32(height) - 0.5
+		x0 := int(m.floor(fx))
+		y0 := int(m.floor(fy))
+		tx := fx - f32(x0)
+		ty := fy - f32(y0)
+		x1 := (x0 + 1) % width
+		y1 := (y0 + 1) % height
+		x0 = (x0 % width + width) % width
+		y0 = (y0 % height + height) % height
+
+		top := mix_color(data[y0 * width + x0], data[y0 * width + x1], tx)
+		bottom := mix_color(data[y1 * width + x0], data[y1 * width + x1], tx)
+		return mix_color(top, bottom, ty)
+	}
+
 	x := m.min(width - 1, int(u * f32(width)))
 	y := m.min(height - 1, int(v * f32(height)))
 	return data[y * width + x]
+}
+
+// per-channel linear blend of two colors.
+mix_color :: proc(a, b: rl.Color, t: f32) -> rl.Color {
+	return rl.Color{
+		u8(m.round(f32(a.r) + (f32(b.r) - f32(a.r)) * t)),
+		u8(m.round(f32(a.g) + (f32(b.g) - f32(a.g)) * t)),
+		u8(m.round(f32(a.b) + (f32(b.b) - f32(a.b)) * t)),
+		u8(m.round(f32(a.a) + (f32(b.a) - f32(a.a)) * t)),
+	}
 }

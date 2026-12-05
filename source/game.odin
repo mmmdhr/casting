@@ -283,6 +283,7 @@ game_hot_reloaded :: proc(old: rawptr) {
 		#partial switch &floor_shader in surfaces[0].mat.shader {
 		case Texture_Shader:
 			floor_shader.uv_scale = {0.2, 0.1}
+			floor_shader.filter = .BILINEAR
 		}
 	}
 
