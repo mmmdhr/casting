@@ -14,7 +14,9 @@ stages among the compute workers only. worker zero also coordinates:
 it publishes the finished generation under the mutex after the finish
 barrier. a worker that lags behind always adopts and drains the
 outstanding generation first. it exits only when it has caught up to
-the newest generation and shutdown was requested. no lock is held
+the newest generation and shutdown was requested. workers claim one
+row at a time under the same single mutex. the shared row counter
+resets once per stage start, before workers wake. no lock is held
 while a worker renders. there is no per strip dispatch and no spin
 loop in workers.
 
@@ -199,6 +201,24 @@ executor_init :: proc() {
 	executor.started = true
 }
 
+// claim the next row of the stage. the mutex guards the shared row
+// counter only. it is not held while a worker traces the row. the
+// counter resets in executor_start before dispatch.
+executor_claim_row :: proc(height: int) -> (row: int, valid: bool) {
+	if height <= 0 {
+		return
+	}
+
+	sync.mutex_lock(&executor.mutex)
+	row = g_render_job.next_row
+	if row < height {
+		g_render_job.next_row = row + 1
+		valid = true
+	}
+	sync.mutex_unlock(&executor.mutex)
+	return
+}
+
 // start one stage on the permanent workers. this only publishes the
 // stage under the mutex and wakes the workers. it never waits.
 executor_start :: proc() {
@@ -212,6 +232,7 @@ executor_start :: proc() {
 		// no worker could start. run the whole stage here so the
 		// pixels stay correct, then mark the stage finished. no
 		// worker exists, so these writes need no lock.
+		g_render_job.next_row = 0
 		render_worker(0, 1)
 		executor.generation += 1
 		executor.finished_generation = executor.generation
@@ -226,6 +247,7 @@ executor_start :: proc() {
 		if sync.mutex_try_lock(&executor.mutex) {
 			executor.start_pending = false
 			executor.generation += 1
+			g_render_job.next_row = 0
 			sync.cond_broadcast(&executor.cond)
 			sync.mutex_unlock(&executor.mutex)
 		} else {
@@ -234,6 +256,7 @@ executor_start :: proc() {
 	} else {
 		sync.mutex_lock(&executor.mutex)
 		executor.generation += 1
+		g_render_job.next_row = 0
 		sync.cond_broadcast(&executor.cond)
 		sync.mutex_unlock(&executor.mutex)
 	}
@@ -249,6 +272,7 @@ executor_finished :: proc() -> bool {
 		if executor.start_pending {
 			executor.start_pending = false
 			executor.generation += 1
+			g_render_job.next_row = 0
 			sync.cond_broadcast(&executor.cond)
 		}
 		result = executor.finished_generation == executor.generation
@@ -272,6 +296,7 @@ executor_shutdown :: proc() {
 		// through both barriers before they exit.
 		executor.start_pending = false
 		executor.generation += 1
+		g_render_job.next_row = 0
 	}
 	executor.shutdown = true
 	sync.cond_broadcast(&executor.cond)

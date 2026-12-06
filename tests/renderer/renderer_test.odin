@@ -14,38 +14,50 @@ expect_stage :: proc(t: ^testing.T, stage: game.Render_Stage, width, height: int
 	testing.expectf(t, stage.width == width && stage.height == height, "%s: expected %dx%d, got %dx%d", label, width, height, stage.width, stage.height)
 }
 
-// a square job halves backwards. the first stage is the smallest one.
+// a square job quarters backwards. the first stage is the small halving preview.
 @(test)
 test_pyramid_stages_square :: proc(t: ^testing.T) {
 	stages: [dynamic]game.Render_Stage
 	defer delete(stages)
 
 	game.build_render_stages(&stages, 400, 400, true)
-	testing.expect(t, len(stages) == 6, "400x400 pyramid must have six stages")
+	testing.expect(t, len(stages) == 4, "400x400 pyramid must have four stages")
 
-	expected_sizes := [6]int{13, 25, 50, 100, 200, 400}
+	expected_sizes := [4]int{13, 25, 100, 400}
 	for stage_index in 0 ..< len(stages) {
-		testing.expectf(t, stages[stage_index].width == expected_sizes[stage_index], "stage %v width must halve backwards, got %v", stage_index, stages[stage_index].width)
-		testing.expectf(t, stages[stage_index].height == expected_sizes[stage_index], "stage %v height must halve backwards, got %v", stage_index, stages[stage_index].height)
+		testing.expectf(t, stages[stage_index].width == expected_sizes[stage_index], "stage %v width must quarter backwards, got %v", stage_index, stages[stage_index].width)
+		testing.expectf(t, stages[stage_index].height == expected_sizes[stage_index], "stage %v height must quarter backwards, got %v", stage_index, stages[stage_index].height)
 	}
 	testing.expectf(t, max(stages[0].width, stages[0].height) <= game.RENDER_PREVIEW_MAX_DIMENSION, "first stage max size must fit the preview limit")
+
+	// the rectangular example from the measured design.
+	game.build_render_stages(&stages, 1024, 768, true)
+	testing.expect(t, len(stages) == 4, "1024x768 pyramid must have four stages")
+	expect_stage(t, stages[0], 16, 12, "1024x768 first stage")
+	expect_stage(t, stages[1], 64, 48, "1024x768 second stage")
+	expect_stage(t, stages[2], 256, 192, "1024x768 third stage")
+	expect_stage(t, stages[3], 1024, 768, "1024x768 full stage")
 }
 
-// odd sizes keep the aspect. each earlier stage is the ceiling half of the next one.
+// odd sizes keep the aspect. later stages quarter with a ceiling per dimension.
+// the preview halves the next stage with a ceiling per dimension.
 @(test)
 test_pyramid_stages_odd_size :: proc(t: ^testing.T) {
 	stages: [dynamic]game.Render_Stage
 	defer delete(stages)
 
 	game.build_render_stages(&stages, 401, 17, true)
-	testing.expect(t, len(stages) == 6, "401x17 pyramid must have six stages")
+	testing.expect(t, len(stages) == 4, "401x17 pyramid must have four stages")
 	expect_stage(t, stages[0], 13, 1, "first stage")
-	expect_stage(t, stages[5], 401, 17, "full stage")
-	for stage_index in 1 ..< len(stages) {
+	expect_stage(t, stages[1], 26, 2, "second stage")
+	expect_stage(t, stages[2], 101, 5, "third stage")
+	expect_stage(t, stages[3], 401, 17, "full stage")
+	testing.expectf(t, stages[0].width == (stages[1].width + 1) / 2 && stages[0].height == (stages[1].height + 1) / 2, "preview must be the ceiling half of the next stage")
+	for stage_index in 2 ..< len(stages) {
 		previous := stages[stage_index - 1]
 		current := stages[stage_index]
-		testing.expectf(t, previous.width == (current.width + 1) / 2, "stage %v width must be the ceiling half, got %v after %v", stage_index, previous.width, current.width)
-		testing.expectf(t, previous.height == (current.height + 1) / 2, "stage %v height must be the ceiling half, got %v after %v", stage_index, previous.height, current.height)
+		testing.expectf(t, previous.width == (current.width + 3) / 4, "stage %v width must be the ceiling quarter, got %v after %v", stage_index, previous.width, current.width)
+		testing.expectf(t, previous.height == (current.height + 3) / 4, "stage %v height must be the ceiling quarter, got %v after %v", stage_index, previous.height, current.height)
 		testing.expectf(t, previous.width > 0 && previous.height > 0, "stage %v sizes must stay positive", stage_index)
 	}
 }
@@ -89,61 +101,33 @@ test_pyramid_stages_progressive_off :: proc(t: ^testing.T) {
 	expect_stage(t, stages[0], 400, 300, "progressive off stage")
 }
 
-// the block is about four rows. tiny stages get a smaller block.
+// workers claim one row at a time. a reset starts the claims again.
 @(test)
-test_render_row_block :: proc(t: ^testing.T) {
-	testing.expectf(t, game.render_row_block(400, 8) == 4, "tall stage block must cap at four rows, got %v", game.render_row_block(400, 8))
-	testing.expectf(t, game.render_row_block(13, 7) == 2, "tiny stage block must shrink, got %v", game.render_row_block(13, 7))
-	testing.expectf(t, game.render_row_block(3, 16) == 1, "height below count must use one row blocks, got %v", game.render_row_block(3, 16))
-	testing.expectf(t, game.render_row_block(64, 1) == 4, "one worker must still use four row blocks, got %v", game.render_row_block(64, 1))
-	testing.expectf(t, game.render_row_block(0, 4) == 1, "empty stage block must be one, got %v", game.render_row_block(0, 4))
-}
+test_render_claim_rows :: proc(t: ^testing.T) {
+	previous_next_row := game.g_render_job.next_row
 
-// all worker blocks together cover each row exactly once. blocks stay contiguous.
-@(test)
-test_render_partition_coverage :: proc(t: ^testing.T) {
-	cases := [7][2]int{{400, 8}, {13, 7}, {1, 4}, {5, 4}, {17, 3}, {64, 1}, {3, 16}}
-	for case_value in cases {
-		height := case_value[0]
-		count := case_value[1]
-		block := game.render_row_block(height, count)
-		coverage := make([]int, height)
-		defer delete(coverage)
-
-		for id in 0 ..< count {
-			for cycle := 0; ; cycle += 1 {
-				y0, y1, valid := game.render_block_range(height, count, id, cycle)
-				if !valid {
-					break
-				}
-				testing.expectf(t, y0 >= 0 && y0 < y1 && y1 <= height, "block %v/%v rows %v..%v must fit height %v", id, cycle, y0, y1, height)
-				testing.expectf(t, y1 - y0 <= block, "block %v/%v size %v must fit block limit %v", id, cycle, y1 - y0, block)
-				testing.expectf(t, y0 == id * block + cycle * count * block, "block %v/%v must step by count blocks, got start %v", id, cycle, y0)
-				for row in y0 ..< y1 {
-					coverage[row] += 1
-				}
-			}
+	heights := [6]int{400, 13, 1, 5, 17, 3}
+	for height in heights {
+		game.g_render_job.next_row = 0
+		for expected_row in 0 ..< height {
+			row, valid := game.executor_claim_row(height)
+			testing.expectf(t, valid && row == expected_row, "claim must give row %v of height %v, got %v valid %v", expected_row, height, row, valid)
 		}
-
-		for row in 0 ..< height {
-			testing.expectf(t, coverage[row] == 1, "row %v of height %v with count %v must be covered once, got %v", row, height, count, coverage[row])
-		}
+		_, valid := game.executor_claim_row(height)
+		testing.expectf(t, !valid, "claims for height %v must stop at the end", height)
+		testing.expectf(t, game.g_render_job.next_row == height, "counter for height %v must end at the height, got %v", height, game.g_render_job.next_row)
 	}
+
+	_, zero_valid := game.executor_claim_row(0)
+	testing.expect(t, !zero_valid, "zero height must not claim a row")
+	_, negative_valid := game.executor_claim_row(-3)
+	testing.expect(t, !negative_valid, "negative height must not claim a row")
+
+	game.g_render_job.next_row = previous_next_row
 }
 
-@(test)
-test_render_block_range_invalid :: proc(t: ^testing.T) {
-	_, _, valid := game.render_block_range(10, 2, 2, 0)
-	testing.expect(t, !valid, "worker id at count must be invalid")
-	_, _, valid = game.render_block_range(10, 0, 0, 0)
-	testing.expect(t, !valid, "zero count must be invalid")
-	_, _, valid = game.render_block_range(0, 2, 0, 0)
-	testing.expect(t, !valid, "zero height must be invalid")
-	_, y1, last_valid := game.render_block_range(5, 4, 2, 0)
-	testing.expectf(t, last_valid && y1 == 5, "last tiny block must end at the height, got %v valid %v", y1, last_valid)
-}
-
-// one worker writes only its own preview rows. the full stage writes every pixel once.
+// a direct worker claims rows until the stage ends. a reset runs it again.
+// the full stage writes every pixel once.
 @(test)
 test_render_worker_owned_rows :: proc(t: ^testing.T) {
 	game.compile_scene()
@@ -192,33 +176,49 @@ test_render_worker_owned_rows :: proc(t: ^testing.T) {
 		active          = true,
 	}
 
-	// preview stage 3x2 with two workers. each worker owns one row.
-	// the preview is compact at the start of the shared pixels buffer.
+	// preview stage 3x2. the preview is compact at the start of the
+	// shared pixels buffer. one direct worker claims every row.
+	game.g_render_job.next_row = 0
 	game.render_worker(1, 2)
-	for x in 0 ..< 3 {
-		testing.expectf(t, pixels[x].a == sentinel.a, "row 0 must stay untouched by worker 1, got %v", pixels[x])
-		testing.expectf(t, pixels[3 + x].a == 255, "row 1 must be written by worker 1, got %v", pixels[3 + x])
-	}
-
-	game.render_worker(0, 2)
+	testing.expectf(t, game.g_render_job.next_row == 2, "preview claims must end at the height, got %v", game.g_render_job.next_row)
 	for index in 0 ..< 6 {
 		testing.expectf(t, pixels[index].a == 255, "preview pixel %v must be traced, got %v", index, pixels[index])
 	}
 
-	// full stage with two workers. every pixel gets one traced ray.
+	// without a reset the next direct run claims no rows.
+	for index in 0 ..< len(pixels) {
+		pixels[index] = sentinel
+	}
+	game.render_worker(0, 2)
+	testing.expectf(t, pixels[0].a == sentinel.a, "an exhausted counter must write no rows")
+
+	// a reset runs the same stage again on this direct path.
+	game.g_render_job.next_row = 0
+	game.render_worker(0, 1)
+	for index in 0 ..< 6 {
+		testing.expectf(t, pixels[index].a == 255, "reset preview pixel %v must be traced, got %v", index, pixels[index])
+	}
+
+	// full stage. every pixel gets one traced ray.
+	for index in 0 ..< len(pixels) {
+		pixels[index] = sentinel
+	}
 	game.g_render_job.stage_index = 1
+	game.g_render_job.next_row = 0
 	game.render_worker(0, 2)
 	game.render_worker(1, 2)
 	for index in 0 ..< len(pixels) {
 		testing.expectf(t, pixels[index].a == 255, "full pixel %v must be traced, got %v", index, pixels[index])
 	}
 
-	// an out of range worker writes nothing.
+	// an out of range worker writes nothing and claims nothing.
 	for index in 0 ..< len(pixels) {
 		pixels[index] = sentinel
 	}
+	game.g_render_job.next_row = 0
 	game.render_worker(2, 2)
 	testing.expectf(t, pixels[0].a == sentinel.a, "invalid worker must not write pixels")
+	testing.expectf(t, game.g_render_job.next_row == 0, "invalid worker must not claim rows, got %v", game.g_render_job.next_row)
 
 	game.g_render_job = previous_job
 }

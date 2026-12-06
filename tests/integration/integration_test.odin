@@ -132,9 +132,11 @@ integration_case :: proc(t: ^testing.T, width, height: int, culling, restart_mid
 	game.executor_shutdown()
 
 	// progressive off reference. one direct worker runs the full stage.
+	// a direct call claims rows. it needs a reset first, like a stage start.
 	game.g_render_job.pixels = pixels_off
 	game.g_render_job.stages = stages_off
 	game.g_render_job.stage_index = 0
+	game.g_render_job.next_row = 0
 	game.render_worker(0, 1)
 
 	mismatches := integration_mismatches(pixels_on, pixels_off)

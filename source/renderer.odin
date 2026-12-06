@@ -6,7 +6,6 @@ import l "core:math/linalg"
 import "core:sys/info"
 import rl "vendor:raylib"
 
-RENDER_ROW_BLOCK :: 4
 RENDER_PREVIEW_MAX_DIMENSION :: 16
 
 // the tile list uses the tile size and the render size of the current job.
@@ -28,6 +27,8 @@ Progressive_Render_Job :: struct {
 	width, height:   int,
 	tile_size:       int,
 	stage_index:     int,
+	// the next row to claim. the executor mutex guards it in a stage.
+	next_row:        int,
 	background:      rl.Color,
 	primary_culling: bool,
 	target_is_shown: bool,
@@ -184,42 +185,20 @@ render_color_at :: proc(
 	return pixel_color
 }
 
-// the row block is about four rows. a tiny stage gets a smaller block.
-// one block per worker keeps every worker busy on tiny stages.
-render_row_block :: proc(height, count: int) -> int {
-	if height <= 0 || count <= 0 {
-		return 1
-	}
-
-	block := (height + count - 1) / count
-	return clamp(block, 1, RENDER_ROW_BLOCK)
-}
-
-// one block for one worker in one cycle. workers step by count blocks.
-// the ranges for all workers and cycles cover each row exactly once.
-render_block_range :: proc(height, count, id, cycle: int) -> (y0, y1: int, valid: bool) {
-	if height <= 0 || count <= 0 || id < 0 || id >= count || cycle < 0 {
-		return
-	}
-
-	block := render_row_block(height, count)
-	y0 = id * block + cycle * count * block
-	if y0 >= height {
-		return
-	}
-
-	y1 = min(y0 + block, height)
-	valid = true
-	return
-}
-
-// build the stage list from the full size backwards. each step halves
-// both sizes with a ceiling. the last stage is the exact full size.
-// the first stage is the smallest one. its largest size is at most the
-// preview limit.
+// build the stage list from the full size backwards. each step
+// quarters both sizes with a ceiling. the chain stops before a
+// stage at the preview limit. the first stage is the small preview
+// from halving backwards instead. its largest size is at most the
+// preview limit. the last stage is the exact full size. for
+// example 400 gives 13, 25, 100, 400.
 build_render_stages :: proc(stages: ^[dynamic]Render_Stage, width, height: int, progressive: bool) {
 	clear(stages)
 	if width <= 0 || height <= 0 {
+		return
+	}
+
+	if !progressive || max(width, height) <= RENDER_PREVIEW_MAX_DIMENSION {
+		append(stages, Render_Stage{width = width, height = height})
 		return
 	}
 
@@ -229,14 +208,23 @@ build_render_stages :: proc(stages: ^[dynamic]Render_Stage, width, height: int, 
 	for {
 		backward[backward_count] = {width = stage_w, height = stage_h}
 		backward_count += 1
-		if !progressive || max(stage_w, stage_h) <= RENDER_PREVIEW_MAX_DIMENSION {
+		next_w := (stage_w + 3) / 4
+		next_h := (stage_h + 3) / 4
+		if max(next_w, next_h) <= RENDER_PREVIEW_MAX_DIMENSION {
 			break
 		}
 
-		stage_w = (stage_w + 1) / 2
-		stage_h = (stage_h + 1) / 2
+		stage_w = next_w
+		stage_h = next_h
 	}
 
+	preview_w, preview_h := width, height
+	for max(preview_w, preview_h) > RENDER_PREVIEW_MAX_DIMENSION {
+		preview_w = (preview_w + 1) / 2
+		preview_h = (preview_h + 1) / 2
+	}
+
+	append(stages, Render_Stage{width = preview_w, height = preview_h})
 	for backward_index := backward_count - 1; backward_index >= 0; backward_index -= 1 {
 		append(stages, backward[backward_index])
 	}
@@ -286,8 +274,10 @@ render_stage_rows :: proc(job: ^Progressive_Render_Job, y0, y1: int) {
 	}
 }
 
-// run one stage. the job fields do not change during a stage. each
-// worker takes blocks of rows in step. the executor calls this proc.
+// run one stage. workers claim one row at a time under the executor
+// mutex. the mutex is not held while a worker traces a row. the row
+// counter resets in executor_start before workers wake. a direct
+// call must reset the counter first. the executor calls this proc.
 render_worker :: proc(id, count: int) {
 	if count <= 0 || id < 0 || id >= count || !g_render_job.active {
 		return
@@ -298,13 +288,13 @@ render_worker :: proc(id, count: int) {
 	}
 
 	stage := g_render_job.stages[g_render_job.stage_index]
-	for cycle := 0; ; cycle += 1 {
-		y0, y1, valid := render_block_range(stage.height, count, id, cycle)
+	for {
+		row, valid := executor_claim_row(stage.height)
 		if !valid {
 			break
 		}
 
-		render_stage_rows(&g_render_job, y0, y1)
+		render_stage_rows(&g_render_job, row, row + 1)
 	}
 }
 

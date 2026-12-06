@@ -122,6 +122,8 @@ test_executor_lifecycle :: proc(t: ^testing.T) {
 	game.g_render_job = executor_make_job(width, height, pixels, stages, screen_x, screen_z)
 
 	// direct one worker render. this is the row and output reference.
+	// a direct call claims rows. it needs a reset first, like a stage start.
+	game.g_render_job.next_row = 0
 	game.render_worker(0, 1)
 	for index in 0 ..< len(reference) {
 		reference[index] = pixels[index]
@@ -150,6 +152,8 @@ test_executor_lifecycle :: proc(t: ^testing.T) {
 		testing.expectf(t, calls_done == calls_per_stage, "generation %v must run once per worker, got %v calls for %v workers", generation, calls_done, calls_per_stage)
 		mismatches := executor_mismatches(pixels, reference)
 		testing.expectf(t, mismatches == 0, "generation %v pixels must match the direct render, %v mismatches", generation, mismatches)
+		// each start resets the row counter. each finished stage ends claimed out.
+		testing.expectf(t, game.g_render_job.next_row == height, "generation %v must end with all rows claimed, got %v", generation, game.g_render_job.next_row)
 	}
 
 	// shutdown while idle between stages, twice. then phase 2 restarts it.
