@@ -805,12 +805,6 @@ start_progressive_render :: proc() {
 		BACKGROUND_COLOR,
 		texture,
 	)
-
-	// a job that renders the shown texture defines the shown camera values.
-	// a pending job keeps the old shown values until the pending image replaces it.
-	if g_pending_screen_tex.id == 0 {
-		gizmo_capture_shown_view()
-	}
 }
 
 apply_render_settings :: proc(requested_settings: Render_Settings) {

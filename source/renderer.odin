@@ -315,6 +315,7 @@ publish_render_stage :: proc(texture: rl.Texture2D) {
 		if job.target_is_shown {
 			g_render_preview_width = 0
 			g_render_preview_height = 0
+			gizmo_capture_shown_after_publish(true)
 		}
 		return
 	}
@@ -325,6 +326,7 @@ publish_render_stage :: proc(texture: rl.Texture2D) {
 	if job.target_is_shown {
 		g_render_preview_width = stage.width
 		g_render_preview_height = stage.height
+		gizmo_capture_shown_after_publish(true)
 	}
 }
 
