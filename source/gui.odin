@@ -1051,6 +1051,12 @@ render_input_locked :: proc() -> bool {
 		g_render_job.active
 }
 
+// the render lock must not reach the gizmo. the lock turns on while a non-progressive job runs and off when it ends. a held wasd key moves the camera in the unlocked frame and starts the next job, so a gizmo that follows the lock flashes between bright and dim on each cycle. the lock still blocks the camera and the settings drafts.
+// return true always. the gizmo keeps its bright form and its hover and drag input in every render state.
+gizmo_editable :: proc() -> bool {
+	return true
+}
+
 gui_update_camera :: proc() {
 	// drop this frame's deltas and keys instead of storing them, so nothing
 	// is queued and the camera cannot jump when the render finishes.

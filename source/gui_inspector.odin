@@ -933,7 +933,6 @@ inspector_overlay :: proc() {
 		}
 	}
 
-	locked := render_input_locked()
 	gizmo_result: Gizmo_Result
 	gizmo_started := false
 	if inspector_has_selection {
@@ -945,13 +944,11 @@ inspector_overlay :: proc() {
 				inspector_mode,
 				inspector_capabilities(entry.kind),
 				inspector_local_axes,
-				!locked,
+				gizmo_editable(),
 				mouse_over_window,
 			)
 			gizmo_started = gizmo_result.drag_started
-			if !locked {
-				inspector_apply_gizmo_result(entry, transform, gizmo_result)
-			}
+			inspector_apply_gizmo_result(entry, transform, gizmo_result)
 		}
 	}
 
