@@ -420,31 +420,61 @@ progressive_render_start :: proc(
 	executor_start()
 }
 
+// what the update does after it publishes a finished stage.
+Render_Stage_Action :: enum {
+	NEXT_STAGE,
+	COMPLETE,
+	CANCEL_AFTER_PUBLISH,
+}
+
+// decide the stage boundary action. a pending change never blocks the
+// publish of the stage that just finished. the caller publishes first.
+// only then does a pending change cancel the job, so the next job
+// starts with the latest settings. a change on the last stage also
+// cancels. the last stage is stale then, so it must not complete a
+// pending resize or count as the final result for the new settings.
+render_stage_action :: proc(restart_requested, is_last_stage: bool) -> Render_Stage_Action {
+	if restart_requested {
+		return .CANCEL_AFTER_PUBLISH
+	}
+
+	if is_last_stage {
+		return .COMPLETE
+	}
+
+	return .NEXT_STAGE
+}
+
 // publish each finished stage once. then start the next stage at once.
-// a stage that finishes at once needs no extra frame wait there.
+// a stage that finishes at once needs no extra frame wait there. a
+// pending change still publishes the finished stage first. the job
+// cancels only after that publish, at the same stage boundary.
 progressive_render_update :: proc(texture: rl.Texture2D) {
 	if !g_render_job.active || !g_render_stage_in_flight {
 		return
 	}
 
 	for executor_finished() {
-		if g_render_restart_requested {
+		is_last_stage := g_render_job.stage_index + 1 >= len(g_render_job.stages)
+		action := render_stage_action(g_render_restart_requested, is_last_stage)
+
+		publish_render_stage(texture)
+
+		switch action {
+		case .CANCEL_AFTER_PUBLISH:
 			g_render_job.active = false
 			g_render_stage_in_flight = false
 			g_render_cancelled = true
 			return
-		}
-
-		publish_render_stage(texture)
-		g_render_job.stage_index += 1
-		if g_render_job.stage_index >= len(g_render_job.stages) {
+		case .COMPLETE:
 			g_render_job.active = false
 			g_render_stage_in_flight = false
 			g_render_completed = true
 			return
+		case .NEXT_STAGE:
+			g_render_job.stage_index += 1
+			executor_start()
 		}
-
-		executor_start()
 	}
 }
 

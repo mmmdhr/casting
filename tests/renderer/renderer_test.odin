@@ -101,6 +101,38 @@ test_pyramid_stages_progressive_off :: proc(t: ^testing.T) {
 	expect_stage(t, stages[0], 400, 300, "progressive off stage")
 }
 
+// a pending change must not discard a finished stage. the caller
+// publishes the stage first, then cancels, so the user sees the
+// finished stage at once and the next job applies the change once.
+// a change on the last stage cancels too. a stale last stage must
+// not complete the job. without a change, stages advance to the end.
+@(test)
+test_render_stage_action_after_publish :: proc(t: ^testing.T) {
+	testing.expect(t, game.render_stage_action(false, false) == .NEXT_STAGE, "no change on a middle stage must start the next stage")
+	testing.expect(t, game.render_stage_action(false, true) == .COMPLETE, "no change on the last stage must complete the job")
+	testing.expect(t, game.render_stage_action(true, false) == .CANCEL_AFTER_PUBLISH, "a change on a middle stage must publish, then cancel for a restart")
+	testing.expect(t, game.render_stage_action(true, true) == .CANCEL_AFTER_PUBLISH, "a change on the last stage must publish, then cancel, not complete")
+
+	// a change that lands during a job applies at the next stage
+	// boundary only. stages before it advance, the stage that
+	// finishes after it publishes and cancels, and later stages of
+	// that stale job never run. a fresh job then runs to completion.
+	stage_count := 4
+	restart_at_stage := 1
+	action := game.Render_Stage_Action.NEXT_STAGE
+	published_count := 0
+	for stage_index in 0 ..< stage_count {
+		is_last_stage := stage_index + 1 >= stage_count
+		action = game.render_stage_action(stage_index == restart_at_stage, is_last_stage)
+		published_count += 1
+		if action != .NEXT_STAGE {
+			break
+		}
+	}
+	testing.expect(t, action == .CANCEL_AFTER_PUBLISH, "the job must cancel at the first boundary after the change")
+	testing.expectf(t, published_count == restart_at_stage + 1, "every finished stage up to the cancel must publish, got %v", published_count)
+}
+
 // workers claim one row at a time. a reset starts the claims again.
 @(test)
 test_render_claim_rows :: proc(t: ^testing.T) {
