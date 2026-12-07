@@ -73,7 +73,6 @@ MAX_REFLECTION_BOUNCES :: 3
 SCREEN_TILE_SIZE :: 16
 PRIMARY_CULLING :: true
 PROGRESSIVE_RENDER :: true
-IGNORE_INPUT_WHILE_RENDERING :: false
 
 Render_Settings :: struct {
 	render_width:                 i32,
@@ -92,7 +91,6 @@ Render_Settings :: struct {
 	screen_tile_size:             i32,
 	primary_culling:              bool,
 	progressive_render:           bool,
-	ignore_input_while_rendering: bool,
 }
 
 render_settings := Render_Settings {
@@ -112,7 +110,6 @@ render_settings := Render_Settings {
 	screen_tile_size          = SCREEN_TILE_SIZE,
 	primary_culling           = PRIMARY_CULLING,
 	progressive_render        = PROGRESSIVE_RENDER,
-	ignore_input_while_rendering = IGNORE_INPUT_WHILE_RENDERING,
 }
 
 

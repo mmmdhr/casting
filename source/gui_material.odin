@@ -637,7 +637,7 @@ material_editor_clear_normal_map :: proc(slot: ^Material_Editor_Slot) {
 	scene_log(.INFO, "material editor: normal map cleared")
 }
 
-material_editor_draw_texture_path_controls :: proc(slot: ^Material_Editor_Slot, locked: bool) -> bool {
+material_editor_draw_texture_path_controls :: proc(slot: ^Material_Editor_Slot) -> bool {
 	draft := &slot.draft
 	slot_index := material_editor_slot_index_of(slot)
 	base_id := orui.to_id("material", slot_index)
@@ -670,12 +670,12 @@ material_editor_draw_texture_path_controls :: proc(slot: ^Material_Editor_Slot, 
 	if path_changed {
 		changed = true
 	}
-	if path_submitted && !locked {
+	if path_submitted {
 		material_editor_load_texture(slot)
 		changed = true
 	}
 
-	if gui_button_width(orui.to_id(base_id, 23), "browse", 58) && !locked {
+	if gui_button_width(orui.to_id(base_id, 23), "browse", 58) {
 		if file_picker_open_for(slot.material, draft.texture_path_buffer[:]) {
 			file_picker_close()
 		} else {
@@ -684,14 +684,14 @@ material_editor_draw_texture_path_controls :: proc(slot: ^Material_Editor_Slot, 
 		}
 	}
 
-	if gui_button_width(orui.to_id(base_id, 24), "load", 48) && !locked {
+	if gui_button_width(orui.to_id(base_id, 24), "load", 48) {
 		material_editor_load_texture(slot)
 		changed = true
 	}
 
 	gui_row_end()
 
-	if !locked && file_picker_open_for(slot.material, draft.texture_path_buffer[:]) && file_picker_draw() {
+	if file_picker_open_for(slot.material, draft.texture_path_buffer[:]) && file_picker_draw() {
 		path_text := string(draft.texture_path_buffer[:draft.texture_path_length])
 		material_editor_set_status(slot, false, fmt.tprintf("selected texture path \"%s\"", path_text))
 		changed = true
@@ -700,7 +700,7 @@ material_editor_draw_texture_path_controls :: proc(slot: ^Material_Editor_Slot, 
 	return changed
 }
 
-material_editor_draw_normal_map_controls :: proc(slot: ^Material_Editor_Slot, locked: bool) -> bool {
+material_editor_draw_normal_map_controls :: proc(slot: ^Material_Editor_Slot) -> bool {
 	draft := &slot.draft
 	slot_index := material_editor_slot_index_of(slot)
 	base_id := orui.to_id("material", slot_index)
@@ -733,12 +733,12 @@ material_editor_draw_normal_map_controls :: proc(slot: ^Material_Editor_Slot, lo
 	if path_changed {
 		changed = true
 	}
-	if path_submitted && !locked {
+	if path_submitted {
 		material_editor_load_normal_map(slot)
 		changed = true
 	}
 
-	if gui_button_width(orui.to_id(base_id, 33), "browse", 58) && !locked {
+	if gui_button_width(orui.to_id(base_id, 33), "browse", 58) {
 		if file_picker_open_for(slot.material, draft.normal_map_path_buffer[:]) {
 			file_picker_close()
 		} else {
@@ -747,19 +747,19 @@ material_editor_draw_normal_map_controls :: proc(slot: ^Material_Editor_Slot, lo
 		}
 	}
 
-	if gui_button_width(orui.to_id(base_id, 34), "load", 48) && !locked {
+	if gui_button_width(orui.to_id(base_id, 34), "load", 48) {
 		material_editor_load_normal_map(slot)
 		changed = true
 	}
 
 	gui_row_end()
 
-	if gui_button_width(orui.to_id(base_id, 35), "clear normal map", 110) && !locked {
+	if gui_button_width(orui.to_id(base_id, 35), "clear normal map", 110) {
 		material_editor_clear_normal_map(slot)
 		changed = true
 	}
 
-	if !locked && file_picker_open_for(slot.material, draft.normal_map_path_buffer[:]) && file_picker_draw() {
+	if file_picker_open_for(slot.material, draft.normal_map_path_buffer[:]) && file_picker_draw() {
 		path_text := string(draft.normal_map_path_buffer[:draft.normal_map_path_length])
 		material_editor_set_status(slot, false, fmt.tprintf("selected normal map path \"%s\"", path_text))
 		changed = true
@@ -768,7 +768,7 @@ material_editor_draw_normal_map_controls :: proc(slot: ^Material_Editor_Slot, lo
 	return changed
 }
 
-material_editor_draw :: proc(object: GameObjectPtr, material: ^Material, locked: bool) {
+material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 	selected_material := material
 
 	if selected_material == nil {
@@ -812,20 +812,6 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material, locked:
 	}
 
 	draft := &slot.draft
-
-	// draw the same controls while locked. the draft restore below
-	// discards an edit from this frame. the saved draft stays intact.
-	saved_draft: Material_Editor_Draft
-	saved_texture_path_text: string
-	saved_normal_map_path_text: string
-	saved_change_count := slot.draft_change_count
-	saved_failed_change_count := slot.failed_change_count
-
-	if locked {
-		saved_draft = draft^
-		saved_texture_path_text = strings.clone(string(draft.texture_path_input.buf[:]), context.temp_allocator)
-		saved_normal_map_path_text = strings.clone(string(draft.normal_map_path_input.buf[:]), context.temp_allocator)
-	}
 
 	changed := false
 
@@ -921,7 +907,7 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material, locked:
 			gui_label_row(orui.to_id(base_id, 40), "no texture loaded")
 		}
 
-		if material_editor_draw_texture_path_controls(slot, locked) {
+		if material_editor_draw_texture_path_controls(slot) {
 			changed = true
 		}
 
@@ -965,7 +951,7 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material, locked:
 		}
 		gui_row_end()
 
-		if material_editor_draw_normal_map_controls(slot, locked) {
+		if material_editor_draw_normal_map_controls(slot) {
 			changed = true
 		}
 
@@ -983,22 +969,9 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material, locked:
 	}
 
 	if draft.shader_kind != .TEXTURE {
-		if material_editor_draw_texture_path_controls(slot, locked) {
+		if material_editor_draw_texture_path_controls(slot) {
 			changed = true
 		}
-	}
-
-	if locked {
-		// restore the whole saved draft. keep the current builder
-		// storage, so a grown builder stays valid. then restore text.
-		saved_draft.texture_path_input = draft.texture_path_input
-		saved_draft.normal_map_path_input = draft.normal_map_path_input
-		draft^ = saved_draft
-		gui_set_builder_text(&draft.texture_path_input, saved_texture_path_text)
-		gui_set_builder_text(&draft.normal_map_path_input, saved_normal_map_path_text)
-		slot.draft_change_count = saved_change_count
-		slot.failed_change_count = saved_failed_change_count
-		changed = false
 	}
 
 	if changed {

@@ -944,7 +944,7 @@ inspector_overlay :: proc() {
 				inspector_mode,
 				inspector_capabilities(entry.kind),
 				inspector_local_axes,
-				gizmo_editable(),
+				true,
 				mouse_over_window,
 			)
 			gizmo_started = gizmo_result.drag_started
@@ -1134,7 +1134,6 @@ inspector_mode_name :: proc() -> string {
 
 // draw the object inspector window. the integrator calls this inside the orui frame in gui_draw.
 inspector_draw :: proc() {
-	locked := render_input_locked()
 	entries_snapshot := inspector_entries
 	inspector_list_hover_valid = false
 
@@ -1358,7 +1357,7 @@ inspector_draw :: proc() {
 				entry := inspector_selected_entry()
 				if entry != nil {
 					selected_object := inspector_object_at(entry.kind, inspector_selected_index)
-					material_editor_draw(selected_object, &entry.material, locked)
+					material_editor_draw(selected_object, &entry.material)
 				}
 				gui_section_end(true)
 			}
@@ -1369,26 +1368,21 @@ inspector_draw :: proc() {
 	inspector_window_rectangle = inspector_window_state.rect
 	inspector_first_frame = false
 
-	// restore every draft when input is locked, so a blocked edit cannot reach the traced data and pending edits stay intact.
-	if locked {
-		inspector_entries = entries_snapshot
-	} else {
-		// mark transform edits for the hot reload snapshot. the copy
-		// above holds the drafts from the start of this draw call.
-		for entry_index in 0 ..< INSPECTOR_OBJECT_COUNT {
-			entry := &inspector_entries[entry_index]
-			before := entries_snapshot[entry_index]
-			if entry.position != before.position ||
-			   entry.rotation_degrees != before.rotation_degrees ||
-			   entry.sphere_radius != before.sphere_radius ||
-			   entry.sphere_uv_projection != before.sphere_uv_projection ||
-			   entry.cone_radius != before.cone_radius ||
-			   entry.cone_height != before.cone_height ||
-			   entry.cube_size != before.cube_size ||
-			   entry.surface_direction != before.surface_direction ||
-			   entry.triangle_positions != before.triangle_positions {
-				entry.transform_edited = true
-			}
+	// mark transform edits for the hot reload snapshot. the copy
+	// above holds the drafts from the start of this draw call.
+	for entry_index in 0 ..< INSPECTOR_OBJECT_COUNT {
+		entry := &inspector_entries[entry_index]
+		before := entries_snapshot[entry_index]
+		if entry.position != before.position ||
+		   entry.rotation_degrees != before.rotation_degrees ||
+		   entry.sphere_radius != before.sphere_radius ||
+		   entry.sphere_uv_projection != before.sphere_uv_projection ||
+		   entry.cone_radius != before.cone_radius ||
+		   entry.cone_height != before.cone_height ||
+		   entry.cube_size != before.cube_size ||
+		   entry.surface_direction != before.surface_direction ||
+		   entry.triangle_positions != before.triangle_positions {
+			entry.transform_edited = true
 		}
 	}
 }

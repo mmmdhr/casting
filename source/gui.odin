@@ -1045,25 +1045,7 @@ gui_prepare_input :: proc() {
 	}
 }
 
-render_input_locked :: proc() -> bool {
-	return render_settings.ignore_input_while_rendering &&
-		!render_settings.progressive_render &&
-		g_render_job.active
-}
-
-// the render lock must not reach the gizmo. the lock turns on while a non-progressive job runs and off when it ends. a held wasd key moves the camera in the unlocked frame and starts the next job, so a gizmo that follows the lock flashes between bright and dim on each cycle. the lock still blocks the camera and the settings drafts.
-// return true always. the gizmo keeps its bright form and its hover and drag input in every render state.
-gizmo_editable :: proc() -> bool {
-	return true
-}
-
 gui_update_camera :: proc() {
-	// drop this frame's deltas and keys instead of storing them, so nothing
-	// is queued and the camera cannot jump when the render finishes.
-	if render_input_locked() {
-		return
-	}
-
 	// the user types in a text box, or the inspector, the gizmo, or the
 	// log window own the input. keep the camera still, so letters in a
 	// path or a number cannot move the camera by accident.
@@ -1207,9 +1189,6 @@ gui_draw :: proc() {
 		gui_int_slider("tile size", &gui_draft_settings.screen_tile_size, 4, 64)
 		gui_checkbox(orui.to_id("settings-primary-culling"), "primary culling", &gui_draft_settings.primary_culling)
 		gui_checkbox(orui.to_id("settings-progressive"), "progressive render", &gui_draft_settings.progressive_render)
-		if !gui_draft_settings.progressive_render {
-			gui_checkbox(orui.to_id("settings-ignore-input"), "ignore input while rendering", &gui_draft_settings.ignore_input_while_rendering)
-		}
 	}
 	gui_window_end(&gui_settings_window, settings_id)
 
@@ -1225,17 +1204,6 @@ gui_draw :: proc() {
 	// any focused text input in orui counts here. this covers sliders,
 	// the size boxes, and path boxes in the inspector window.
 	gui_text_input_active = gui_ctx.focus_id != 0
-
-	// discard slider and checkbox edits made this frame, so they cannot
-	// cancel or queue a new render behind the running non-progressive job.
-	// the size draft stays. the apply button owns the real size change.
-	if render_input_locked() {
-		draft_width := gui_draft_settings.render_width
-		draft_height := gui_draft_settings.render_height
-		gui_draft_settings = render_settings
-		gui_draft_settings.render_width = draft_width
-		gui_draft_settings.render_height = draft_height
-	}
 
 	// a size draft alone must never cancel the active render. only the
 	// apply button may start a size change, and only while idle.
