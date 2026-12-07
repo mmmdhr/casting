@@ -437,7 +437,15 @@ game_init_window :: proc() {
 	rl.SetTraceLogLevel(.WARNING)
 	rl.SetConfigFlags({.WINDOW_RESIZABLE, .VSYNC_HINT})
 	rl.InitWindow(WINDOW_WIDTH, WINDOW_HEIGHT, "caster")
-	rl.SetTargetFPS(TARGET_FPS)
+
+	// match the target rate to the monitor refresh rate.
+	// keep the old constant value when the rate is not known.
+	refresh_rate := rl.GetMonitorRefreshRate(rl.GetCurrentMonitor())
+	if refresh_rate > 0 {
+		rl.SetTargetFPS(refresh_rate)
+	} else {
+		rl.SetTargetFPS(TARGET_FPS)
+	}
 	rl.SetExitKey(nil)
 }
 
