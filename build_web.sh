@@ -68,11 +68,20 @@ odin build source/main_web -target:js_wasm32 -target-features:atomics -build-mod
 
 cp $ODIN_PATH/core/sys/wasm/js/odin.js $OUT_DIR
 
+# the emscripten SDL3 port (3.4.2) has no dialog backend, so the
+# file picker dialog is compiled from the vendored block in
+# source/main_web/sdl_emscripten_dialog.c. it adapts the
+# emscripten dialog from unreleased SDL main and provides the
+# real SDL_ShowOpenFileDialog symbol. the port lib provides
+# SDL_Init, SDL_PumpEvents, and SDL_GetError for the same
+# events-only backend that the native build uses.
+emcc -c source/main_web/sdl_emscripten_dialog.c -o $OUT_DIR/sdl_emscripten_dialog.o -sUSE_SDL=3 -pthread
+
 # the object links before the raylib archive. all raylib symbols resolve against that archive.
 # the library needs no SDL symbols. no extra SDL flag is needed for this file.
 emcc -c thirdparty/raylib-gizmo/src/raygizmo.c -o $OUT_DIR/raygizmo.o -Ithirdparty/raylib-gizmo/include -Ithirdparty/raylib-gizmo/src -pthread
 
-files="$OUT_DIR/game.wasm.o $OUT_DIR/raygizmo.o $RAYLIB_WEB_A_FILE ${ODIN_PATH}/vendor/raylib/wasm/libraygui.a"
+files="$OUT_DIR/game.wasm.o $OUT_DIR/sdl_emscripten_dialog.o $OUT_DIR/raygizmo.o $RAYLIB_WEB_A_FILE ${ODIN_PATH}/vendor/raylib/wasm/libraygui.a"
 
 # index_template.html contains the javascript code that calls the procedures in
 # source/main_web/main_web.odin.
@@ -81,6 +90,7 @@ files="$OUT_DIR/game.wasm.o $OUT_DIR/raygizmo.o $RAYLIB_WEB_A_FILE ${ODIN_PATH}/
 # is 256 mib so the preload data fits without a failed first grow.
 emcc_flags=(
 	-sUSE_GLFW=3
+	-sUSE_SDL=3
 	-sWASM_BIGINT
 	-sWARN_ON_UNDEFINED_SYMBOLS=0
 	-sASSERTIONS
@@ -96,6 +106,6 @@ emcc_flags=(
 # for debug work, add -g to emcc. -g gives a better error call stack in chrome.
 emcc -o $OUT_DIR/index.html $files "${emcc_flags[@]}"
 
-rm $OUT_DIR/game.wasm.o $OUT_DIR/raygizmo.o
+rm $OUT_DIR/game.wasm.o $OUT_DIR/raygizmo.o $OUT_DIR/sdl_emscripten_dialog.o
 
 echo "Web build created in ${OUT_DIR}"

@@ -1,6 +1,3 @@
-#+build !wasm32
-#+build !wasm64p32
-
 package game
 
 import "base:runtime"
@@ -11,10 +8,14 @@ import "core:strings"
 import "core:sync"
 import sdl3 "vendor:sdl3"
 
-// the native file picker backend. a browse click opens the
-// SDL3 file dialog with one image filter. SDL owns the window.
-// raylib keeps its own window, so this file inits only the SDL
-// events subsystem. the init runs once per process.
+// the SDL3 file picker backend, on native and on the web. a
+// browse click opens the SDL3 file dialog with one image
+// filter. SDL owns the dialog window. raylib keeps its own
+// window, so this file inits only the SDL events subsystem.
+// the init runs once per process. on the web the emscripten
+// SDL3 port has no dialog backend, so build_web.sh links the
+// dialog from source/main_web/sdl_emscripten_dialog.c, which
+// adapts the emscripten dialog from unreleased SDL main.
 // the dialog is asynchronous. its callback can run on another
 // thread, so the callback only stores the result under the
 // picker lock. the gui thread applies the result in

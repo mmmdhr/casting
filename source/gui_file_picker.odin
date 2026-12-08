@@ -8,17 +8,16 @@ import orui "./orui"
 import rl "vendor:raylib"
 
 // this file holds the file picker for the material editor.
-// on native platforms the picker opens the SDL3 file dialog.
+// the picker opens the SDL3 file dialog.
 // see gui_file_picker_sdl.odin. the dialog writes the selected
 // path into the destination buffer and closes the picker.
 // this file also holds a small builtin browser. the browser
 // draws inside the inspector window and only reads directory
 // lists through raylib. it never starts a shell command.
-// the web build uses the builtin browser. the SDL3 version in
-// the emscripten port has no dialog backend for wasm32, so a
-// dialog call there does nothing. see gui_file_picker_web.odin.
-// a web build without preloaded files simply shows an empty or
-// unreadable folder, and the manual text boxes stay usable.
+// the web build uses this same SDL3 backend. the dialog block
+// is linked from source/main_web/sdl_emscripten_dialog.c.
+// the builtin browser stays as the fallback when the SDL init
+// fails, and the manual text boxes stay usable in every case.
 // a click on a folder goes into that folder. a click on a file
 // writes the full path into the destination buffer and closes.
 // the cancel button closes the browser without a write.
@@ -47,7 +46,7 @@ File_Picker :: struct {
 	status_length:   int,
 	status_is_error: bool,
 
-	// the native backend writes a dialog result here from the
+	// the SDL backend writes a dialog result here from the
 	// dialog callback. the callback can run on another thread.
 	// the gui thread reads the result under the lock and writes
 	// the path into dest_buffer. see gui_file_picker_sdl.odin.
