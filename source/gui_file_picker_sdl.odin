@@ -27,6 +27,37 @@ import sdl3 "vendor:sdl3"
 // if the SDL init fails, the backend falls back to the
 // builtin browser in gui_file_picker.odin.
 
+// file_dialog_open_proc is the one dialog call this backend
+// needs, in the SDL terms the call site already uses. the
+// variable below is the dependency. production code never
+// changes it. tests point it at a recording fake instead.
+// see tests/file_picker.
+file_dialog_open_proc :: proc "c" (
+	callback: sdl3.DialogFileCallback,
+	userdata: rawptr,
+	window: ^sdl3.Window,
+	filters: [^]sdl3.DialogFileFilter,
+	nfilters: c.int,
+	default_location: cstring,
+	allow_many: bool,
+)
+
+// sdl_show_open_dialog is the default opener. it is the only
+// place that calls the SDL dialog symbol.
+file_picker_sdl_show_open_dialog :: proc "c" (
+	callback: sdl3.DialogFileCallback,
+	userdata: rawptr,
+	window: ^sdl3.Window,
+	filters: [^]sdl3.DialogFileFilter,
+	nfilters: c.int,
+	default_location: cstring,
+	allow_many: bool,
+) {
+	sdl3.ShowOpenFileDialog(callback, userdata, window, filters, nfilters, default_location, allow_many)
+}
+
+file_dialog_opener: file_dialog_open_proc = file_picker_sdl_show_open_dialog
+
 // result strings are cloned in the dialog callback. that
 // thread has no gui context, so they use the default
 // context allocator. all frees of them use it too.
@@ -197,7 +228,7 @@ file_picker_backend_open :: proc(material: ^Material, buffer: []u8, length: ^int
 		s.default_location = strings.clone_to_cstring(file_picker_dir_of(initial_path), file_picker_sdl_alloc())
 	}
 
-	sdl3.ShowOpenFileDialog(
+	file_dialog_opener(
 		file_picker_sdl_callback,
 		&file_picker_state,
 		nil,
