@@ -1109,6 +1109,11 @@ gui_draw :: proc() {
 	}
 
 	gui_prepare_input()
+
+	// SDL file dialogs need event pumps on some platforms.
+	// this call is a no-op until the first dialog opens.
+	file_picker_backend_pump()
+
 	gui_auto_id_counter = 0
 
 	frame_width := max(rl.GetRenderWidth(), 1)

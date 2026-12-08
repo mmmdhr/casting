@@ -3,16 +3,22 @@ package game
 import "core:fmt"
 import "core:slice"
 import "core:strings"
+import "core:sync"
 import orui "./orui"
 import rl "vendor:raylib"
 
-// this file holds a small file browser for the material editor.
-// the browser draws inside the inspector window. it only reads
-// directory lists through raylib. it never starts a shell command.
-// raylib is also present in the web build, so no platform import
-// is needed here. a web build without preloaded files simply
-// shows an empty or unreadable folder, and the manual text boxes
-// stay usable.
+// this file holds the file picker for the material editor.
+// on native platforms the picker opens the SDL3 file dialog.
+// see gui_file_picker_sdl.odin. the dialog writes the selected
+// path into the destination buffer and closes the picker.
+// this file also holds a small builtin browser. the browser
+// draws inside the inspector window and only reads directory
+// lists through raylib. it never starts a shell command.
+// the web build uses the builtin browser. the SDL3 version in
+// the emscripten port has no dialog backend for wasm32, so a
+// dialog call there does nothing. see gui_file_picker_web.odin.
+// a web build without preloaded files simply shows an empty or
+// unreadable folder, and the manual text boxes stay usable.
 // a click on a folder goes into that folder. a click on a file
 // writes the full path into the destination buffer and closes.
 // the cancel button closes the browser without a write.
@@ -40,6 +46,18 @@ File_Picker :: struct {
 	status_buffer:   [FILE_PICKER_STATUS_BUFFER_SIZE]u8,
 	status_length:   int,
 	status_is_error: bool,
+
+	// the native backend writes a dialog result here from the
+	// dialog callback. the callback can run on another thread.
+	// the gui thread reads the result under the lock and writes
+	// the path into dest_buffer. see gui_file_picker_sdl.odin.
+	use_builtin:       bool,
+	dialog_pending:    bool,
+	default_location:  cstring,
+	result_path:       string,
+	result_error:      string,
+	result_ready:      bool,
+	lock:              sync.Mutex,
 }
 
 file_picker_state: File_Picker
@@ -63,7 +81,7 @@ file_picker_free_entries :: proc() {
 file_picker_close :: proc() {
 	s := &file_picker_state
 
-	if !s.open && s.current_dir == "" && s.entries == nil {
+	if !s.open && s.current_dir == "" && s.entries == nil && !s.result_ready {
 		return
 	}
 
@@ -82,6 +100,13 @@ file_picker_close :: proc() {
 	s.status_buffer = {}
 	s.status_length = 0
 	s.status_is_error = false
+	s.use_builtin = false
+
+	// the backend frees the dialog result strings. they use
+	// the default context allocator, not the gui context one.
+	// a pending dialog owns default_location until its
+	// callback runs. the callback frees it.
+	file_picker_backend_clear_result(s)
 }
 
 file_picker_is_open :: proc() -> bool {
@@ -267,7 +292,14 @@ file_picker_join :: proc(dir_text, name: string) -> string {
 	return strings.to_string(b)
 }
 
+// open starts the platform picker for one path buffer.
+// the native backend opens the SDL3 dialog. the web backend
+// opens the builtin browser in this file.
 file_picker_open :: proc(material: ^Material, buffer: []u8, length: ^int, initial_path: string) {
+	file_picker_backend_open(material, buffer, length, initial_path)
+}
+
+file_picker_builtin_open :: proc(material: ^Material, buffer: []u8, length: ^int, initial_path: string) {
 	file_picker_close()
 
 	s := &file_picker_state
@@ -275,6 +307,7 @@ file_picker_open :: proc(material: ^Material, buffer: []u8, length: ^int, initia
 	s.owner_material = material
 	s.dest_buffer = buffer
 	s.dest_length = length
+	s.use_builtin = true
 	s.needs_refresh = true
 
 	dir_text := "."
@@ -443,7 +476,14 @@ file_picker_entry_button :: proc(id: orui.Id, text: string) -> bool {
 	)
 }
 
+// draw runs one frame of the platform picker. it returns
+// true only when a selected path was just written into the
+// destination buffer. the caller then loads that path.
 file_picker_draw :: proc() -> bool {
+	return file_picker_backend_draw()
+}
+
+file_picker_builtin_draw :: proc() -> bool {
 	s := &file_picker_state
 
 	if !s.open {
