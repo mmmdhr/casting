@@ -468,3 +468,75 @@ test_shown_view_follows_published_image :: proc(t: ^testing.T) {
 	testing.expect(t, game.gizmo_current_view().origin == view_b.origin, "shown origin must be b after the b publish")
 	test_approx(t, l.length(current_point() - expected_b), 0, 0.01, "projection must match b after the b publish")
 }
+
+// the surface outline uses one shown view for clip and projection. a live camera descent must not move its points. the bottom edge stays wider than the top edge.
+@(test)
+test_surface_outline_uses_shown_view :: proc(t: ^testing.T) {
+	saved_settings := game.render_settings
+	defer game.render_settings = saved_settings
+
+	view := test_view({0, -10, 10}, -30, 0)
+	points_first: [32]rl.Vector2
+	points_second: [32]rl.Vector2
+
+	game.render_settings.camera_origin = view.origin
+	count_first := game.inspector_surface_outline_points_for_view(view, {0, 0, 0}, {0, 0, 1}, points_first[:])
+	testing.expect(t, count_first >= 4, "the surface outline must have at least four points")
+
+	// the live camera descends while the shown view stays at the published view.
+	game.render_settings.camera_origin = {0, -4, 4}
+	count_second := game.inspector_surface_outline_points_for_view(view, {0, 0, 0}, {0, 0, 1}, points_second[:])
+	testing.expect(t, count_second == count_first, "a live descent must not change the outline point count")
+
+	for point_index in 0 ..< count_first {
+		testing.expect(t, points_second[point_index] == points_first[point_index], "a live descent must not move an outline point")
+	}
+
+	// the near edge is at the bottom. the clipped frustum spans the full width there. it must not shrink below the top edge width.
+	top_y := points_first[0].y
+	bottom_y := points_first[0].y
+	for point_index in 1 ..< count_first {
+		top_y = min(top_y, points_first[point_index].y)
+		bottom_y = max(bottom_y, points_first[point_index].y)
+	}
+
+	top_seen := 0
+	bottom_seen := 0
+
+	for point_index in 0 ..< count_first {
+		point := points_first[point_index]
+
+		if m.abs(point.y - top_y) < 0.01 {
+			top_seen += 1
+		}
+
+		if m.abs(point.y - bottom_y) < 0.01 {
+			bottom_seen += 1
+		}
+	}
+
+	// measure each edge width with a plain min and max scan.
+	edge_width :: proc(points: []rl.Vector2, edge_y: f32) -> f32 {
+		low_x: f32 = 0
+		high_x: f32 = 0
+		seen := 0
+
+		for point in points {
+			if m.abs(point.y - edge_y) < 0.01 {
+				if seen == 0 {
+					low_x = point.x
+					high_x = point.x
+				} else {
+					low_x = min(low_x, point.x)
+					high_x = max(high_x, point.x)
+				}
+				seen += 1
+			}
+		}
+
+		return high_x - low_x
+	}
+
+	testing.expect(t, top_seen >= 2 && bottom_seen >= 2, "the outline must have a top edge and a bottom edge")
+	testing.expect(t, edge_width(points_first[:count_first], bottom_y) >= edge_width(points_first[:count_first], top_y) - 1, "the bottom edge must not shrink below the top edge")
+}

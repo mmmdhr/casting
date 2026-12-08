@@ -582,8 +582,8 @@ inspector_clip_polygon_plane :: proc(
 	return output_count
 }
 
-// build the screen outline points for a surface. the world polygon is a large square on the plane. camera side planes clip the square to the view frustum.
-inspector_surface_outline_points :: proc(position: rl.Vector3, surface_direction: rl.Vector3, output_points: []rl.Vector2) -> int {
+// build the screen outline points for a surface from one view. a live camera move cannot change the points. the world polygon is a large square on the plane. camera side planes clip the square to the view frustum.
+inspector_surface_outline_points_for_view :: proc(view: Gizmo_View, position: rl.Vector3, surface_direction: rl.Vector3, output_points: []rl.Vector2) -> int {
 	if l.length(surface_direction) <= 1e-9 {
 		return 0
 	}
@@ -595,7 +595,6 @@ inspector_surface_outline_points :: proc(position: rl.Vector3, surface_direction
 	tangent := l.normalize(l.cross(reference_axis, normal))
 	bitangent := l.cross(normal, tangent)
 
-	view := gizmo_current_view()
 	screen_plane := view.screen_plane
 	horizontal_factor := SCREEN_PLANE_HALF_WIDTH / screen_plane.y
 	vertical_factor := screen_plane.z / screen_plane.y
@@ -605,7 +604,7 @@ inspector_surface_outline_points :: proc(position: rl.Vector3, surface_direction
 	up_direction := rl.Vector3{0, 0, 1} * camera_rotation
 	forward_direction := rl.Vector3{0, 1, 0} * camera_rotation
 
-	distance_to_camera := l.length(position - render_settings.camera_origin)
+	distance_to_camera := l.length(position - view.origin)
 	extent := distance_to_camera * 4 + 100
 	current_points: [32]rl.Vector3
 	next_points: [32]rl.Vector3
@@ -629,7 +628,7 @@ inspector_surface_outline_points :: proc(position: rl.Vector3, surface_direction
 		next_count := inspector_clip_polygon_plane(
 			current_points[:current_count],
 			next_points[:],
-			render_settings.camera_origin,
+			view.origin,
 			plane_normals[plane_index],
 		)
 		for point_index in 0 ..< next_count {
@@ -643,7 +642,7 @@ inspector_surface_outline_points :: proc(position: rl.Vector3, surface_direction
 
 	output_count := 0
 	for point_index in 0 ..< current_count {
-		screen_position, in_front := inspector_project_point(current_points[point_index])
+		screen_position, in_front := gizmo_view_project_point(view, current_points[point_index])
 		if in_front && output_count < len(output_points) {
 			output_points[output_count] = screen_position
 			output_count += 1
@@ -653,6 +652,11 @@ inspector_surface_outline_points :: proc(position: rl.Vector3, surface_direction
 		return 0
 	}
 	return output_count
+}
+
+// build the screen outline points for a surface from the shown view.
+inspector_surface_outline_points :: proc(position: rl.Vector3, surface_direction: rl.Vector3, output_points: []rl.Vector2) -> int {
+	return inspector_surface_outline_points_for_view(gizmo_current_view(), position, surface_direction, output_points)
 }
 
 // build the screen outline points for one object into the outline buffer.
@@ -669,7 +673,7 @@ inspector_outline_points :: proc(kind: Inspector_Kind, object_index: int) -> (po
 		if entry.sphere_radius <= 0 {
 			return
 		}
-		to_camera := render_settings.camera_origin - entry.position
+		to_camera := gizmo_current_view().origin - entry.position
 		if l.length(to_camera) <= 1e-9 {
 			return
 		}
