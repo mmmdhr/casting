@@ -4,8 +4,8 @@
 	<meta charset="utf-8">
 	<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
 
-	<title>Odin + Raylib on the web</title>
-	<meta name="title" content="Odin + Raylib on the web">
+	<title>casting</title>
+	<meta name="title" content="casting">
 	<meta name="description" content="Make games using Odin + Raylib that work in the browser">
 	<meta name="viewport" content="width=device-width">
 
@@ -30,10 +30,29 @@
 			padding: 12px;
 			text-align: center;
 		}
+		#loading {
+			position: fixed;
+			inset: 0;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			background-color: black;
+			z-index: 10;
+		}
+		#loading h1 {
+			color: white;
+			font-family: system-ui, sans-serif;
+			font-size: 2rem;
+			margin: 0;
+			text-align: center;
+		}
 	</style>
 </head>
 <body>
 	<div id="web-threads-warning" hidden></div>
+	<div id="loading" role="status">
+		<h1>starting casting 🛋</h1>
+	</div>
 	<!-- the canvas must not cancel keydown. a canceled keydown stops the keypress event. emscripten glfw makes typed characters from keypress. raylib then gives them to orui text fields. -->
 	<canvas class="game_canvas" id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1" onmousedown="event.target.focus()"></canvas>
 	<script type="text/javascript" src="odin.js"></script>
@@ -292,6 +311,11 @@
 
 				// see main_start, main_update, and main_end in source/main_web/main_web.odin.
 				e.main_start();
+
+				// the app has started. hide the loading heading. a
+				// failed start above keeps it on screen.
+				var loading = document.getElementById("loading");
+				if (loading) loading.remove();
 
 				function send_resize() {
 					var canvas = document.getElementById('canvas');
