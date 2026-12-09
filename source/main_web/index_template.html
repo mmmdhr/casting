@@ -34,7 +34,8 @@
 </head>
 <body>
 	<div id="web-threads-warning" hidden></div>
-	<canvas class="game_canvas" id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1" onmousedown="event.target.focus()" onkeydown="event.preventDefault()"></canvas>
+	<!-- the canvas must not cancel keydown. a canceled keydown stops the keypress event. emscripten glfw makes typed characters from keypress. raylib then gives them to orui text fields. -->
+	<canvas class="game_canvas" id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1" onmousedown="event.target.focus()"></canvas>
 	<script type="text/javascript" src="odin.js"></script>
 	<script>
 		var odinMemoryInterface = new odin.WasmMemoryInterface();
