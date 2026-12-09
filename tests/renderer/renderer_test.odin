@@ -254,3 +254,41 @@ test_render_worker_owned_rows :: proc(t: ^testing.T) {
 
 	game.g_render_job = previous_job
 }
+
+// a checkerboard with zero uv offset samples as before the offset existed.
+// one cell is 1 / size in uv. size 4 and dyadic uv values keep floors exact.
+@(test)
+test_checkerboard_uv_offset :: proc(t: ^testing.T) {
+	col1 := rl.Color{255, 0, 0, 255}
+	col2 := rl.Color{0, 0, 255, 255}
+
+	make_mat :: proc(col1, col2: rl.Color, offset: rl.Vector2) -> game.Material {
+		return game.Material {
+			shader = game.Checkerboard_Shader{col1 = col1, col2 = col2, size = 4, uv_offset = offset},
+		}
+	}
+
+	plain := make_mat(col1, col2, {0, 0})
+
+	testing.expect(t, game.material_color(plain, rl.Vector2{0.125, 0.125}) == col1, "zero offset: cell (0, 0) must be the first color")
+	testing.expect(t, game.material_color(plain, rl.Vector2{0.375, 0.125}) == col2, "zero offset: cell (1, 0) must be the second color")
+	testing.expect(t, game.material_color(plain, rl.Vector2{0.375, 0.375}) == col1, "zero offset: cell (1, 1) must be the first color")
+	testing.expect(t, game.material_color(plain, rl.Vector2{-0.125, 0.125}) == col2, "zero offset: cell (-1, 0) must be the second color")
+
+	// half a cell in u crosses the boundary at uv x 0.25.
+	shifted_x := make_mat(col1, col2, {0.125, 0})
+	testing.expect(t, game.material_color(shifted_x, rl.Vector2{0.0625, 0.125}) == col1, "offset x half cell: still cell (0, 0)")
+	testing.expect(t, game.material_color(shifted_x, rl.Vector2{0.125, 0.125}) == col2, "offset x half cell: boundary moves to cell (1, 0)")
+
+	// one full cell in v flips the color everywhere.
+	shifted_y := make_mat(col1, col2, {0, 0.25})
+	testing.expect(t, game.material_color(shifted_y, rl.Vector2{0.125, 0.125}) == col2, "offset y one cell: cell (0, 1) must be the second color")
+
+	// two cells in u keep the color. the pattern period is two cells.
+	period := make_mat(col1, col2, {0.5, 0})
+	testing.expect(t, game.material_color(period, rl.Vector2{0.125, 0.125}) == col1, "offset x two cells: color must match zero offset")
+
+	// a negative offset moves the pattern back across the zero boundary.
+	negative := make_mat(col1, col2, {-0.25, 0})
+	testing.expect(t, game.material_color(negative, rl.Vector2{0.125, 0.125}) == col2, "negative offset x one cell: cell (-1, 0) must be the second color")
+}

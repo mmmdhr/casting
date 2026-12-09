@@ -1396,7 +1396,7 @@ inspector_draw :: proc() {
 // kind and index and are rebound after the new module loads. texture
 // pixels are decoded again from the saved paths on restore.
 
-EDITOR_SNAPSHOT_VERSION :: 2
+EDITOR_SNAPSHOT_VERSION :: 3
 
 Editor_Snapshot_Entry :: struct {
 	has_record:           bool,
@@ -1435,6 +1435,8 @@ Editor_Snapshot_Slot :: struct {
 	checker_second_blue:             f32,
 	checker_second_alpha:            f32,
 	checkerboard_size:               f32,
+	checkerboard_uv_offset_x:        f32,
+	checkerboard_uv_offset_y:        f32,
 	texture_coordinate_scale_x:      f32,
 	texture_coordinate_scale_y:      f32,
 	texture_filter:                  Texture_Filter,
@@ -1619,6 +1621,8 @@ save_editor_snapshot :: proc(snapshot: ^Editor_Snapshot) {
 		stored.checker_second_blue = draft.checker_second_blue
 		stored.checker_second_alpha = draft.checker_second_alpha
 		stored.checkerboard_size = draft.checkerboard_size
+		stored.checkerboard_uv_offset_x = draft.checkerboard_uv_offset_x
+		stored.checkerboard_uv_offset_y = draft.checkerboard_uv_offset_y
 		stored.texture_coordinate_scale_x = draft.texture_coordinate_scale_x
 		stored.texture_coordinate_scale_y = draft.texture_coordinate_scale_y
 		stored.texture_filter = draft.texture_filter
@@ -1769,6 +1773,8 @@ restore_editor_snapshot :: proc(snapshot: ^Editor_Snapshot) {
 		draft.checker_second_blue = stored.checker_second_blue
 		draft.checker_second_alpha = stored.checker_second_alpha
 		draft.checkerboard_size = stored.checkerboard_size
+		draft.checkerboard_uv_offset_x = stored.checkerboard_uv_offset_x
+		draft.checkerboard_uv_offset_y = stored.checkerboard_uv_offset_y
 		draft.texture_coordinate_scale_x = stored.texture_coordinate_scale_x
 		draft.texture_coordinate_scale_y = stored.texture_coordinate_scale_y
 		draft.texture_filter = stored.texture_filter

@@ -337,7 +337,7 @@ spheres := [?]Sphere {
 cones := [?]Cone {
 	{
 		{0, -2, -1.22},
-		{phong_exp = 60, reflectivity = 0, shader = Checkerboard_Shader{rl.ORANGE, rl.BROWN, 6}},
+		{phong_exp = 60, reflectivity = 0, shader = Checkerboard_Shader{rl.ORANGE, rl.BROWN, 6, {0, 0}}},
 		0.7,
 		1.5,
 		{8, -12, 0},
@@ -351,7 +351,7 @@ cubes := [?]Cube {
 		{
 			phong_exp = 60,
 			reflectivity = 0,
-			shader = Checkerboard_Shader{rl.GREEN, rl.DARKGREEN, 4},
+			shader = Checkerboard_Shader{rl.GREEN, rl.DARKGREEN, 4, {0, 0}},
 		},
 		{1.4, 1.4, 1.4},
 		{-6, 9, -10},

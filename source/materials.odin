@@ -17,6 +17,7 @@ Plain_Color_Shader :: struct {
 Checkerboard_Shader :: struct {
 	col1, col2: rl.Color,
 	size:       f32, // cells per UV unit
+	uv_offset:  rl.Vector2, // added to uv before the size scale
 }
 
 // zero value keeps the old nearest-neighbor behavior.
@@ -53,8 +54,9 @@ material_color :: proc(mat: Material, uv: rl.Vector2) -> rl.Color {
 	case Plain_Color_Shader:
 		result = shader.color
 	case Checkerboard_Shader:
-		u_cell := int(m.floor(uv.x * shader.size))
-		v_cell := int(m.floor(uv.y * shader.size))
+		shifted := (uv + shader.uv_offset) * shader.size
+		u_cell := int(m.floor(shifted.x))
+		v_cell := int(m.floor(shifted.y))
 		if ((u_cell + v_cell) & 1) == 0 {
 			result = shader.col1
 		} else {

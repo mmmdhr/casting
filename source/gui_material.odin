@@ -41,6 +41,8 @@ Material_Editor_Draft :: struct {
 	checker_second_blue:  f32,
 	checker_second_alpha: f32,
 	checkerboard_size:    f32,
+	checkerboard_uv_offset_x: f32,
+	checkerboard_uv_offset_y: f32,
 
 	texture_coordinate_scale_x: f32,
 	texture_coordinate_scale_y: f32,
@@ -282,6 +284,8 @@ material_editor_initialize_draft :: proc(slot: ^Material_Editor_Slot, preserve_p
 	draft.checker_second_blue = 0
 	draft.checker_second_alpha = 255
 	draft.checkerboard_size = 4
+	draft.checkerboard_uv_offset_x = 0
+	draft.checkerboard_uv_offset_y = 0
 
 	draft.texture_coordinate_scale_x = 1
 	draft.texture_coordinate_scale_y = 1
@@ -311,6 +315,8 @@ material_editor_initialize_draft :: proc(slot: ^Material_Editor_Slot, preserve_p
 		draft.checker_second_blue = f32(shader_value.col2.b)
 		draft.checker_second_alpha = f32(shader_value.col2.a)
 		draft.checkerboard_size = shader_value.size
+		draft.checkerboard_uv_offset_x = shader_value.uv_offset.x
+		draft.checkerboard_uv_offset_y = shader_value.uv_offset.y
 	case Texture_Shader:
 		draft.shader_kind = .TEXTURE
 		draft.texture_coordinate_scale_x = shader_value.uv_scale.x
@@ -412,6 +418,12 @@ material_editor_draft_matches_material :: proc(draft: ^Material_Editor_Draft, ma
 				return false
 			}
 			if draft.checkerboard_size != shader_value.size {
+				return false
+			}
+			if draft.checkerboard_uv_offset_x != shader_value.uv_offset.x {
+				return false
+			}
+			if draft.checkerboard_uv_offset_y != shader_value.uv_offset.y {
 				return false
 			}
 
@@ -884,6 +896,20 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 		if material_editor_slider("checker size", &draft.checkerboard_size, checker_size_low, checker_size_high) {
 			changed = true
 		}
+
+		checker_offset_x_low := min(f32(-1), draft.checkerboard_uv_offset_x)
+		checker_offset_x_high := max(f32(1), draft.checkerboard_uv_offset_x)
+
+		if material_editor_slider("checker uv offset x", &draft.checkerboard_uv_offset_x, checker_offset_x_low, checker_offset_x_high) {
+			changed = true
+		}
+
+		checker_offset_y_low := min(f32(-1), draft.checkerboard_uv_offset_y)
+		checker_offset_y_high := max(f32(1), draft.checkerboard_uv_offset_y)
+
+		if material_editor_slider("checker uv offset y", &draft.checkerboard_uv_offset_y, checker_offset_y_low, checker_offset_y_high) {
+			changed = true
+		}
 	case .TEXTURE:
 		if draft.has_loaded_texture {
 			gui_label_row(
@@ -1089,6 +1115,7 @@ material_editor_apply_slot :: proc(slot: ^Material_Editor_Slot) -> bool {
 				draft.checker_second_alpha,
 			),
 			size = draft.checkerboard_size,
+			uv_offset = rl.Vector2{draft.checkerboard_uv_offset_x, draft.checkerboard_uv_offset_y},
 		}
 		material_editor_free_loaded_pixels(draft)
 		draft.existing_texture_width = 0
