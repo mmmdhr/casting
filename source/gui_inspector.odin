@@ -370,7 +370,7 @@ inspector_add_object :: proc(kind: Inspector_Kind) -> (object_index: int, ok: bo
 		value.x, value.y, value.z = position.x, position.y, position.z
 		value.mat = {
 			phong_exp = 60,
-			shader    = Checkerboard_Shader{rl.ORANGE, rl.BROWN, 6},
+			shader    = Checkerboard_Shader{rl.ORANGE, rl.BROWN, 6, {0, 0}},
 		}
 		value.radius = 0.7
 		value.height = 1.5
