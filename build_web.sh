@@ -88,10 +88,13 @@ files="$OUT_DIR/game.wasm.o $OUT_DIR/sdl_emscripten_dialog.o $OUT_DIR/raygizmo.o
 #
 # the memory settings match the confirmed variant. the initial memory
 # is 256 mib so the preload data fits without a failed first grow.
+# growable arraybuffers stay off on purpose. the =2 mode needs a
+# resizable buffer in every browser, and the workers do not start
+# with it in firefox. the pthreads-mem-growth warning is a speed
+# note for js code. it is not a correctness problem.
 emcc_flags=(
 	-sUSE_GLFW=3
 	-sUSE_SDL=3
-	-sWASM_BIGINT
 	-sWARN_ON_UNDEFINED_SYMBOLS=0
 	-sASSERTIONS
 	-pthread
