@@ -24,7 +24,7 @@ Inspector_Kind :: enum {
 	SURFACE,
 }
 
-INSPECTOR_OBJECT_COUNT :: len(spheres) + len(cubes) + len(cones) + len(triangles) + len(surfaces)
+INSPECTOR_OBJECT_COUNT :: 5 * SCENE_MAX_PER_KIND
 INSPECTOR_KIND_ORDER :: [5]Inspector_Kind{.SPHERE, .CUBE, .CONE, .TRIANGLE, .SURFACE}
 INSPECTOR_COLLAPSED_HEIGHT :: 88
 INSPECTOR_OUTLINE_POINT_COUNT :: 160
@@ -73,6 +73,13 @@ inspector_material_open: bool = true
 inspector_first_frame: bool = true
 inspector_outline_buffer: [INSPECTOR_OUTLINE_POINT_COUNT]rl.Vector2
 
+// one add or delete request waits here until the renderer is idle.
+// the apply path then changes the live scene, like it does for drafts.
+inspector_pending_op_valid: bool
+inspector_pending_op_add: bool
+inspector_pending_op_kind: Inspector_Kind
+inspector_pending_op_index: int
+
 inspector_kind_name :: proc(kind: Inspector_Kind) -> string {
 	switch kind {
 	case .SPHERE:
@@ -92,50 +99,62 @@ inspector_kind_name :: proc(kind: Inspector_Kind) -> string {
 inspector_kind_count :: proc(kind: Inspector_Kind) -> int {
 	switch kind {
 	case .SPHERE:
-		return len(spheres)
+		return sphere_count
 	case .CUBE:
-		return len(cubes)
+		return cube_count
 	case .CONE:
-		return len(cones)
+		return cone_count
 	case .TRIANGLE:
-		return len(triangles)
+		return triangle_count
 	case .SURFACE:
-		return len(surfaces)
+		return surface_count
 	}
 	return 0
 }
 
+inspector_kind_count_pointer :: proc(kind: Inspector_Kind) -> ^int {
+	switch kind {
+	case .SPHERE:
+		return &sphere_count
+	case .CUBE:
+		return &cube_count
+	case .CONE:
+		return &cone_count
+	case .TRIANGLE:
+		return &triangle_count
+	case .SURFACE:
+		return &surface_count
+	}
+	return nil
+}
+
+// entry slots keep one fixed range per kind. the range start does not
+// move when a kind gains or loses objects.
 inspector_entry_index :: proc(kind: Inspector_Kind, object_index: int) -> int {
 	switch kind {
 	case .SPHERE:
 		return object_index
 	case .CUBE:
-		return len(spheres) + object_index
+		return SCENE_MAX_PER_KIND + object_index
 	case .CONE:
-		return len(spheres) + len(cubes) + object_index
+		return 2 * SCENE_MAX_PER_KIND + object_index
 	case .TRIANGLE:
-		return len(spheres) + len(cubes) + len(cones) + object_index
+		return 3 * SCENE_MAX_PER_KIND + object_index
 	case .SURFACE:
-		return len(spheres) + len(cubes) + len(cones) + len(triangles) + object_index
+		return 4 * SCENE_MAX_PER_KIND + object_index
 	}
 	return 0
 }
 
 inspector_kind_and_index_from_entry :: proc(entry_index: int) -> (kind: Inspector_Kind, object_index: int, valid: bool) {
-	remaining_index := entry_index
-	if remaining_index < 0 {
+	if entry_index < 0 || entry_index >= INSPECTOR_OBJECT_COUNT {
 		return
 	}
-	for current_kind in INSPECTOR_KIND_ORDER {
-		kind_count := inspector_kind_count(current_kind)
-		if remaining_index < kind_count {
-			kind = current_kind
-			object_index = remaining_index
-			valid = true
-			return
-		}
-		remaining_index -= kind_count
-	}
+
+	kind_order := INSPECTOR_KIND_ORDER
+	kind = kind_order[entry_index / SCENE_MAX_PER_KIND]
+	object_index = entry_index % SCENE_MAX_PER_KIND
+	valid = object_index < inspector_kind_count(kind)
 	return
 }
 
@@ -161,31 +180,31 @@ inspector_object_at :: proc(kind: Inspector_Kind, object_index: int) -> GameObje
 inspector_find_object :: proc(object: GameObjectPtr) -> (kind: Inspector_Kind, object_index: int, found: bool) {
 	switch value in object {
 	case ^Sphere:
-		for current_index in 0 ..< len(spheres) {
+		for current_index in 0 ..< sphere_count {
 			if &spheres[current_index] == value {
 				return .SPHERE, current_index, true
 			}
 		}
 	case ^Cube:
-		for current_index in 0 ..< len(cubes) {
+		for current_index in 0 ..< cube_count {
 			if &cubes[current_index] == value {
 				return .CUBE, current_index, true
 			}
 		}
 	case ^Cone:
-		for current_index in 0 ..< len(cones) {
+		for current_index in 0 ..< cone_count {
 			if &cones[current_index] == value {
 				return .CONE, current_index, true
 			}
 		}
 	case ^Triangle:
-		for current_index in 0 ..< len(triangles) {
+		for current_index in 0 ..< triangle_count {
 			if &triangles[current_index] == value {
 				return .TRIANGLE, current_index, true
 			}
 		}
 	case ^Surface:
-		for current_index in 0 ..< len(surfaces) {
+		for current_index in 0 ..< surface_count {
 			if &surfaces[current_index] == value {
 				return .SURFACE, current_index, true
 			}
@@ -297,6 +316,227 @@ inspector_clear_selection :: proc() {
 	inspector_has_selection = false
 }
 
+// place a new object in front of the live camera. the grid offset keeps
+// repeated adds apart. a surface keeps the floor height of the first surface.
+inspector_new_object_position :: proc(kind: Inspector_Kind) -> rl.Vector3 {
+	pitch := f32(m.to_radians(render_settings.camera_pitch_degrees))
+	yaw := f32(m.to_radians(render_settings.camera_rotation_degrees))
+	camera_rotation := l.matrix3_from_euler_angles_xz(pitch, yaw)
+	forward_direction := rl.Vector3{0, 1, 0} * camera_rotation
+	right_direction := rl.Vector3{1, 0, 0} * camera_rotation
+	up_direction := rl.Vector3{0, 0, 1} * camera_rotation
+
+	count := inspector_kind_count(kind)
+	column := count % 5 - 2
+	row := (count / 5) % 3 - 1
+	position := render_settings.camera_origin + forward_direction * 8
+	position += right_direction * f32(column) * 2
+	if kind == .SURFACE {
+		position.z = -1
+	} else {
+		position += up_direction * f32(row) * 2
+	}
+	return position
+}
+
+// append one live object of one kind and select it. the caller must not
+// run this while a render job reads the scene. the pending op path does that.
+inspector_add_object :: proc(kind: Inspector_Kind) -> (object_index: int, ok: bool) {
+	count_pointer := inspector_kind_count_pointer(kind)
+	if count_pointer == nil || count_pointer^ >= SCENE_MAX_PER_KIND {
+		scene_log(.WARNING, fmt.tprintf("scene full: no room for a new %s", inspector_kind_name(kind)))
+		return
+	}
+
+	object_index = count_pointer^
+	position := inspector_new_object_position(kind)
+	switch kind {
+	case .SPHERE:
+		value := &spheres[object_index]
+		value^ = {}
+		value.x, value.y, value.z = position.x, position.y, position.z
+		value.mat = {phong_exp = 100, shader = Plain_Color_Shader{rl.BLUE}}
+		value.radius = 1
+		value.uv_projection = .ORTHOGRAPHIC
+	case .CUBE:
+		value := &cubes[object_index]
+		value^ = {}
+		value.x, value.y, value.z = position.x, position.y, position.z
+		value.mat = {phong_exp = 60, shader = Plain_Color_Shader{rl.GREEN}}
+		value.size = {1, 1, 1}
+	case .CONE:
+		value := &cones[object_index]
+		value^ = {}
+		value.x, value.y, value.z = position.x, position.y, position.z
+		value.mat = {
+			phong_exp = 60,
+			shader    = Checkerboard_Shader{rl.ORANGE, rl.BROWN, 6},
+		}
+		value.radius = 0.7
+		value.height = 1.5
+	case .TRIANGLE:
+		value := &triangles[object_index]
+		value^ = {}
+		value.mat = {phong_exp = 100, shader = Plain_Color_Shader{rl.RED}}
+		value.pos = {
+			position + rl.Vector3{0, -0.7, -0.7},
+			position + rl.Vector3{0, 0.7, -0.7},
+			position + rl.Vector3{0, 0, 0.7},
+		}
+	case .SURFACE:
+		value := &surfaces[object_index]
+		value^ = {}
+		value.x, value.y, value.z = position.x, position.y, position.z
+		value.mat = {phong_exp = 200, shader = Plain_Color_Shader{rl.GRAY}}
+		value.dir = {0, 0, 1}
+	}
+	count_pointer^ += 1
+
+	entry_index := inspector_entry_index(kind, object_index)
+	inspector_entries[entry_index] = {}
+	inspector_sync_entry(&inspector_entries[entry_index], inspector_object_at(kind, object_index))
+	inspector_scene_hover_valid = false
+	inspector_list_hover_valid = false
+	inspector_select(kind, object_index)
+	ok = true
+	return
+}
+
+// remove one live object. later objects of the same kind move down one
+// index, with their draft entries. the caller must not run this while a
+// render job reads the scene. the pending op path does that.
+inspector_delete_object :: proc(kind: Inspector_Kind, object_index: int) -> bool {
+	count_pointer := inspector_kind_count_pointer(kind)
+	if count_pointer == nil || object_index < 0 || object_index >= count_pointer^ {
+		return false
+	}
+
+	count_before := count_pointer^
+	deleted_object := inspector_object_at(kind, object_index)
+	if live_material := inspector_live_material_pointer(deleted_object); live_material != nil {
+		material_unbind_texture(live_material)
+	}
+
+	// material slots point at entry addresses. drop the slots of the
+	// deleted entry and of every entry that moves down below.
+	for moved_index in object_index ..< count_before {
+		moved_entry_index := inspector_entry_index(kind, moved_index)
+		material_editor_drop_material(&inspector_entries[moved_entry_index].material)
+	}
+
+	switch kind {
+	case .SPHERE:
+		for move_index in object_index + 1 ..< count_before {
+			spheres[move_index - 1] = spheres[move_index]
+		}
+		spheres[count_before - 1] = {}
+	case .CUBE:
+		for move_index in object_index + 1 ..< count_before {
+			cubes[move_index - 1] = cubes[move_index]
+		}
+		cubes[count_before - 1] = {}
+	case .CONE:
+		for move_index in object_index + 1 ..< count_before {
+			cones[move_index - 1] = cones[move_index]
+		}
+		cones[count_before - 1] = {}
+	case .TRIANGLE:
+		for move_index in object_index + 1 ..< count_before {
+			triangles[move_index - 1] = triangles[move_index]
+		}
+		triangles[count_before - 1] = {}
+	case .SURFACE:
+		for move_index in object_index + 1 ..< count_before {
+			surfaces[move_index - 1] = surfaces[move_index]
+		}
+		surfaces[count_before - 1] = {}
+	}
+
+	for move_index in object_index + 1 ..< count_before {
+		inspector_entries[inspector_entry_index(kind, move_index - 1)] =
+			inspector_entries[inspector_entry_index(kind, move_index)]
+	}
+	inspector_entries[inspector_entry_index(kind, count_before - 1)] = {}
+	count_pointer^ -= 1
+
+	inspector_scene_hover_valid = false
+	inspector_list_hover_valid = false
+	gizmo_reset()
+	if inspector_has_selection && inspector_selected_kind == kind {
+		// keep the selection on the object that took the deleted place.
+		// the last object selects the new last one. an empty kind clears it.
+		if count_pointer^ > 0 {
+			next_index := min(object_index, count_pointer^ - 1)
+			inspector_select(kind, next_index)
+		} else {
+			inspector_clear_selection()
+		}
+	}
+	return true
+}
+
+inspector_queue_add :: proc(kind: Inspector_Kind) -> bool {
+	if inspector_pending_op_valid {
+		scene_log(.WARNING, "add ignored: a scene change is already pending")
+		return false
+	}
+
+	inspector_pending_op_valid = true
+	inspector_pending_op_add = true
+	inspector_pending_op_kind = kind
+	inspector_pending_op_index = 0
+	return true
+}
+
+inspector_queue_delete_selected :: proc() -> bool {
+	if !inspector_has_selection || inspector_object_at(inspector_selected_kind, inspector_selected_index) == nil {
+		return false
+	}
+	if inspector_pending_op_valid {
+		scene_log(.WARNING, "delete ignored: a scene change is already pending")
+		return false
+	}
+
+	inspector_pending_op_valid = true
+	inspector_pending_op_add = false
+	inspector_pending_op_kind = inspector_selected_kind
+	inspector_pending_op_index = inspector_selected_index
+	return true
+}
+
+// run the queued add or delete now. the apply path calls this only
+// while the renderer is idle, so no worker reads a changing scene.
+inspector_apply_pending_op :: proc() -> bool {
+	if !inspector_pending_op_valid {
+		return false
+	}
+
+	pending_add := inspector_pending_op_add
+	pending_kind := inspector_pending_op_kind
+	pending_index := inspector_pending_op_index
+	inspector_pending_op_valid = false
+
+	changed := false
+	changed_index := pending_index
+	if pending_add {
+		changed_index, changed = inspector_add_object(pending_kind)
+	} else {
+		changed = inspector_delete_object(pending_kind, pending_index)
+	}
+	if changed {
+		scene_log(
+			.INFO,
+			fmt.tprintf(
+				"%s %s %d",
+				pending_add ? "added" : "deleted",
+				inspector_kind_name(pending_kind),
+				changed_index,
+			),
+		)
+	}
+	return changed
+}
+
 // reset all inspector and gizmo state. the integrator calls this from the gui shutdown path, for example beside gui_shutdown.
 inspector_shutdown :: proc() {
 	gizmo_reset()
@@ -329,6 +569,10 @@ inspector_shutdown :: proc() {
 	inspector_transform_open = true
 	inspector_material_open = true
 	inspector_first_frame = true
+	inspector_pending_op_valid = false
+	inspector_pending_op_add = false
+	inspector_pending_op_kind = .SPHERE
+	inspector_pending_op_index = 0
 }
 
 inspector_mouse_over_window :: proc() -> bool {
@@ -988,7 +1232,11 @@ inspector_overlay :: proc() {
 }
 
 // return true when any draft entry or the material editor has unapplied edits.
+// a queued add or delete counts here, so the idle apply path runs it.
 inspector_pending :: proc() -> bool {
+	if inspector_pending_op_valid {
+		return true
+	}
 	for entry in inspector_entries {
 		if entry.initialized && entry.has_pending {
 			return true
@@ -1003,6 +1251,13 @@ inspector_apply :: proc() -> bool {
 		return false
 	}
 	if g_render_job.active {
+		return false
+	}
+
+	// a queued add or delete changes the live counts first. drafts of
+	// later objects move with their entries, so the loops below stay valid.
+	scene_changed := inspector_apply_pending_op()
+	if !scene_changed && !inspector_pending() {
 		return false
 	}
 
@@ -1115,7 +1370,7 @@ inspector_apply :: proc() -> bool {
 			),
 		)
 	}
-	return applied_count > 0 || material_applied_count > 0
+	return scene_changed || applied_count > 0 || material_applied_count > 0
 }
 
 inspector_float_row :: proc(label_text: string, value: ^f32, low_value: f32, high_value: f32) -> bool {
@@ -1203,6 +1458,34 @@ inspector_draw :: proc() {
 							inspector_list_hover_index = object_index
 							inspector_list_hover_valid = true
 						}
+					}
+				}
+
+				gui_label_row(orui.to_id(inspector_id, 260), "add object:")
+				gui_row_begin(orui.to_id(inspector_id, 261))
+				if gui_button_width(orui.to_id(inspector_id, 262), "sphere", 80) {
+					inspector_queue_add(.SPHERE)
+				}
+				if gui_button_width(orui.to_id(inspector_id, 263), "cube", 80) {
+					inspector_queue_add(.CUBE)
+				}
+				if gui_button_width(orui.to_id(inspector_id, 264), "cone", 80) {
+					inspector_queue_add(.CONE)
+				}
+				gui_row_end()
+
+				gui_row_begin(orui.to_id(inspector_id, 265))
+				if gui_button_width(orui.to_id(inspector_id, 266), "triangle", 80) {
+					inspector_queue_add(.TRIANGLE)
+				}
+				if gui_button_width(orui.to_id(inspector_id, 267), "surface", 80) {
+					inspector_queue_add(.SURFACE)
+				}
+				gui_row_end()
+
+				if inspector_has_selection && inspector_object_at(inspector_selected_kind, inspector_selected_index) != nil {
+					if gui_button(orui.to_id(inspector_id, 268), "delete selected") {
+						inspector_queue_delete_selected()
 					}
 				}
 				gui_section_end(true)

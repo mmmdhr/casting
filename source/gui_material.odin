@@ -1311,6 +1311,29 @@ material_editor_apply :: proc() -> bool {
 	return changed_any
 }
 
+// remove the slot for one material pointer. the inspector calls this
+// when an object entry goes away or moves to a lower entry index.
+// a later edit of the moved entry makes a fresh slot from its material.
+material_editor_drop_material :: proc(material: ^Material) {
+	for slot_index in 0 ..< material_editor_slot_count {
+		if material_editor_slots[slot_index].material != material {
+			continue
+		}
+
+		material_editor_free_loaded_pixels(&material_editor_slots[slot_index].draft)
+		material_editor_destroy_path_builders(&material_editor_slots[slot_index])
+		for move_index in slot_index + 1 ..< material_editor_slot_count {
+			material_editor_slots[move_index - 1] = material_editor_slots[move_index]
+		}
+		material_editor_slot_count -= 1
+		material_editor_slots[material_editor_slot_count] = {}
+		if material_editor_active_material == material {
+			material_editor_active_material = nil
+		}
+		return
+	}
+}
+
 material_editor_shutdown :: proc() {
 	file_picker_close()
 

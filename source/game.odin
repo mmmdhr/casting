@@ -291,48 +291,76 @@ skybox: [Cube_Face]Material = {
 }
 ambient_cube: [Cube_Face]rl.Vector3
 
-triangles := [?]Triangle{{}}
+// the scene arrays hold room for objects that the user adds at run time.
+// only the first count entries of each array are live objects.
+SCENE_MAX_PER_KIND :: 32
 
-spheres := [?]Sphere {
-	{
+triangles: [SCENE_MAX_PER_KIND]Triangle
+triangle_count: int
+
+spheres: [SCENE_MAX_PER_KIND]Sphere
+sphere_count: int
+
+cones: [SCENE_MAX_PER_KIND]Cone
+cone_count: int
+
+cubes: [SCENE_MAX_PER_KIND]Cube
+cube_count: int
+
+lights := [?]Light{DirectionalLight{{0, 46, 145}, rl.WHITE, 0.6}}
+
+surfaces: [SCENE_MAX_PER_KIND]Surface
+surface_count: int
+
+scene_initialized: bool
+
+// fill the arrays with the first scene once. a fixed array literal
+// needs every entry, so the defaults live here instead.
+init_scene_objects :: proc() {
+	if scene_initialized {
+		return
+	}
+
+	triangles[0] = {}
+	triangle_count = 1
+
+	spheres[0] = {
 		{0, 0, -0.16},
 		{phong_exp = 1000, reflectivity = 0.03, shader = Texture_Shader{}},
 		1,
 		{8, -16, -10},
 		.ORTHOGRAPHIC,
 		{},
-	},
-	{
+	}
+	spheres[1] = {
 		{0, 2.2, -0.34},
 		{phong_exp = 100, reflectivity = 0.02, shader = Texture_Shader{}},
 		1,
 		{-7, 5, 12},
 		.ORTHOGRAPHIC,
 		{},
-	},
-	{
+	}
+	spheres[2] = {
 		{0, 4.4, -0.48},
 		{phong_exp = 200, reflectivity = 0, shader = Texture_Shader{}},
 		1,
 		{10, -4, 25},
 		.ORTHOGRAPHIC,
 		{},
-	},
-}
+	}
+	sphere_count = 3
 
-cones := [?]Cone {
-	{
+	cones[0] = {
 		{0, -2, -1.22},
 		{phong_exp = 60, reflectivity = 0, shader = Checkerboard_Shader{rl.ORANGE, rl.BROWN, 6, {0, 0}}},
 		0.7,
 		1.5,
 		{8, -12, 0},
 		{},
-	},
-}
+	}
+	cone_count = 1
 
-cubes := [?]Cube {
-	{
+	cubes[0] = {
 		{0, -4, -0.48},
 		{
 			phong_exp = 60,
@@ -342,19 +370,19 @@ cubes := [?]Cube {
 		{1.4, 1.4, 1.4},
 		{-6, 9, -10},
 		{},
-	},
-}
+	}
+	cube_count = 1
 
-lights := [?]Light{DirectionalLight{{0, 46, 145}, rl.WHITE, 0.6}}
-
-surfaces := [?]Surface {
-	{
+	surfaces[0] = {
 		{0, 0, -1},
 		{phong_exp = 2000, reflectivity = 0.35, shader = Texture_Shader{}},
 		{0, 0, 1},
 		{},
 		{},
-	},
+	}
+	surface_count = 1
+
+	scene_initialized = true
 }
 
 draw :: proc() {
@@ -482,19 +510,19 @@ game_release_module_resources :: proc() {
 	delete(g_screen_data)
 	g_screen_data = nil
 	g_deferred_render_settings_valid = false
-	for &sphere in spheres {
+	for &sphere in spheres[:sphere_count] {
 		material_unbind_texture(&sphere.mat)
 	}
-	for i in 0 ..< len(surfaces) {
+	for i in 0 ..< surface_count {
 		material_unbind_texture(&surfaces[i].mat)
 	}
-	for &triangle in triangles {
+	for &triangle in triangles[:triangle_count] {
 		material_unbind_texture(&triangle.mat)
 	}
-	for &cube in cubes {
+	for &cube in cubes[:cube_count] {
 		material_unbind_texture(&cube.mat)
 	}
-	for &cone in cones {
+	for &cone in cones[:cone_count] {
 		material_unbind_texture(&cone.mat)
 	}
 
@@ -527,6 +555,8 @@ game_hot_reloaded :: proc(old: rawptr) {
 		render_settings.render_height,
 	)
 
+	init_scene_objects()
+
 	// bind the scene textures on startup and after hot reload. decoding is
 	// parallel and bounded, and the pool is joined before anything renders.
 	// workers do not write log entries. the results are logged below after
@@ -539,11 +569,11 @@ game_hot_reloaded :: proc(old: rawptr) {
 		.INFO,
 		fmt.tprintf(
 			"scene compiled: %d spheres, %d surfaces, %d triangles, %d cubes, %d cones",
-			len(spheres),
-			len(surfaces),
-			len(triangles),
-			len(cubes),
-			len(cones),
+			sphere_count,
+			surface_count,
+			triangle_count,
+			cube_count,
+			cone_count,
 		),
 	)
 
@@ -615,14 +645,24 @@ decode_texture_task :: proc(task: thread.Task) {
 bind_all_textures :: proc() {
 	tasks: [10]Texture_Load_Task
 	task_count := 0
-	tasks[task_count] = {material = &spheres[0].mat, path = "assets/billiards_ball.png"}
-	task_count += 1
-	tasks[task_count] = {material = &spheres[1].mat, path = "assets/smile.png"}
-	task_count += 1
-	tasks[task_count] = {material = &spheres[2].mat, path = "assets/ball.png"}
-	task_count += 1
-	tasks[task_count] = {material = &surfaces[0].mat, path = WATER_TEXTURE_PATH, floor = true}
-	task_count += 1
+	// the texture paths belong to the first scene objects by position.
+	// a deleted first object keeps its path on the object that takes its place.
+	if sphere_count > 0 {
+		tasks[task_count] = {material = &spheres[0].mat, path = "assets/billiards_ball.png"}
+		task_count += 1
+	}
+	if sphere_count > 1 {
+		tasks[task_count] = {material = &spheres[1].mat, path = "assets/smile.png"}
+		task_count += 1
+	}
+	if sphere_count > 2 {
+		tasks[task_count] = {material = &spheres[2].mat, path = "assets/ball.png"}
+		task_count += 1
+	}
+	if surface_count > 0 {
+		tasks[task_count] = {material = &surfaces[0].mat, path = WATER_TEXTURE_PATH, floor = true}
+		task_count += 1
+	}
 
 	// keep any face the scene deliberately left on a non-texture shader
 	// (for example Plain_Color_Shader) instead of loading a texture over it.

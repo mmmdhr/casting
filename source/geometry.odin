@@ -149,13 +149,15 @@ sphere_uv_basis :: proc(
 }
 
 compile_scene :: proc() {
+	init_scene_objects()
+
 	// use explicit addresses. the debug dynamic library can update copies in reference loops.
-	for i in 0 ..< len(spheres) {
+	for i in 0 ..< sphere_count {
 		sp := &spheres[i]
 		sp.rotation_matrix = euler_rotation_matrix(sp.rotation)
 	}
 
-	for i in 0 ..< len(surfaces) {
+	for i in 0 ..< surface_count {
 		su := &surfaces[i]
 		normal := l.normalize(su.dir)
 		reference_axis := rl.Vector3{0, 0, 1}
@@ -166,7 +168,7 @@ compile_scene :: proc() {
 		su.bitangent = l.cross(normal, su.tangent)
 	}
 
-	for i in 0 ..< len(triangles) {
+	for i in 0 ..< triangle_count {
 		tr := &triangles[i]
 		tr.edge_b = tr.pos[1] - tr.pos[0]
 		tr.edge_c = tr.pos[2] - tr.pos[0]
@@ -175,12 +177,12 @@ compile_scene :: proc() {
 		tr.normal = l.normalize(l.cross(tr.edge_b, tr.edge_c))
 	}
 
-	for i in 0 ..< len(cones) {
+	for i in 0 ..< cone_count {
 		co := &cones[i]
 		co.rotation_matrix = euler_rotation_matrix(co.rotation)
 	}
 
-	for i in 0 ..< len(cubes) {
+	for i in 0 ..< cube_count {
 		cu := &cubes[i]
 		cu.rotation_matrix = euler_rotation_matrix(cu.rotation)
 	}
@@ -496,11 +498,11 @@ material_of :: proc(object: GameObjectPtr) -> Material {
 
 // a zero cull mask keeps the full scene for shadows and reflections.
 Cull_Mask :: struct {
-	sphere:   [len(spheres)]bool,
-	surface:  [len(surfaces)]bool,
-	triangle: [len(triangles)]bool,
-	cone:     [len(cones)]bool,
-	cube:     [len(cubes)]bool,
+	sphere:   [SCENE_MAX_PER_KIND]bool,
+	surface:  [SCENE_MAX_PER_KIND]bool,
+	triangle: [SCENE_MAX_PER_KIND]bool,
+	cone:     [SCENE_MAX_PER_KIND]bool,
+	cube:     [SCENE_MAX_PER_KIND]bool,
 }
 
 no_culling: Cull_Mask
@@ -558,8 +560,8 @@ cast_ray :: proc(
 	mask := mask if mask != nil else &no_culling
 
 	raycast_objects(
-		spheres[:],
-		mask.sphere[:],
+		spheres[:sphere_count],
+		mask.sphere[:sphere_count],
 		origin,
 		dir,
 		limit,
@@ -568,8 +570,8 @@ cast_ray :: proc(
 		&nearest,
 	)
 	raycast_objects(
-		surfaces[:],
-		mask.surface[:],
+		surfaces[:surface_count],
+		mask.surface[:surface_count],
 		origin,
 		dir,
 		limit,
@@ -578,8 +580,8 @@ cast_ray :: proc(
 		&nearest,
 	)
 	raycast_objects(
-		triangles[:],
-		mask.triangle[:],
+		triangles[:triangle_count],
+		mask.triangle[:triangle_count],
 		origin,
 		dir,
 		limit,
@@ -587,8 +589,8 @@ cast_ray :: proc(
 		&nearest_ptr,
 		&nearest,
 	)
-	raycast_objects(cones[:], mask.cone[:], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
-	raycast_objects(cubes[:], mask.cube[:], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
+	raycast_objects(cones[:cone_count], mask.cone[:cone_count], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
+	raycast_objects(cubes[:cube_count], mask.cube[:cube_count], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
 
 	if any_hit {
 		return nearest_ptr, nearest

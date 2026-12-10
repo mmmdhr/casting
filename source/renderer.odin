@@ -120,13 +120,13 @@ build_tile_masks :: proc(job: ^Progressive_Render_Job) {
 
 			for plane in planes {
 				n := l.normalize(plane * job.camera_rotation)
-				for sp, i in spheres {
+				for sp, i in spheres[:sphere_count] {
 					if l.dot(n, sp - render_settings.camera_origin) < -sp.radius - 1e-5 {
 						mask.sphere[i] = true
 					}
 				}
 
-				for tr, i in triangles {
+				for tr, i in triangles[:triangle_count] {
 					if l.dot(n, tr.pos[0] - render_settings.camera_origin) < -1e-5 &&
 					   l.dot(n, tr.pos[1] - render_settings.camera_origin) < -1e-5 &&
 					   l.dot(n, tr.pos[2] - render_settings.camera_origin) < -1e-5 {
@@ -134,7 +134,7 @@ build_tile_masks :: proc(job: ^Progressive_Render_Job) {
 					}
 				}
 
-				for cu, i in cubes {
+				for cu, i in cubes[:cube_count] {
 					local := l.matrix_mul_vector(l.transpose(cu.rotation_matrix), n)
 					extent :=
 						l.dot(rl.Vector3{abs(local.x), abs(local.y), abs(local.z)}, cu.size) / 2
@@ -143,7 +143,7 @@ build_tile_masks :: proc(job: ^Progressive_Render_Job) {
 					}
 				}
 
-				for co, i in cones {
+				for co, i in cones[:cone_count] {
 					local := l.matrix_mul_vector(l.transpose(co.rotation_matrix), n)
 					base := co.radius * m.sqrt(local.x * local.x + local.y * local.y)
 					if l.dot(n, co - render_settings.camera_origin) < -max(base, co.height * local.z) - 1e-5 {
@@ -153,7 +153,7 @@ build_tile_masks :: proc(job: ^Progressive_Render_Job) {
 			}
 
 			// a plane is unreachable if all corner rays point away from it.
-			for su, i in surfaces {
+			for su, i in surfaces[:surface_count] {
 				offset := l.dot(su - render_settings.camera_origin, su.dir)
 				n := l.matrix_mul_vector(job.camera_rotation, su.dir)
 				if offset < 0 {

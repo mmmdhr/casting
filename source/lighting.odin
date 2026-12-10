@@ -142,7 +142,7 @@ cube_direction :: proc(face: Cube_Face, u, v: f32) -> rl.Vector3 {
 compile_ambient_cube :: proc() {
 	init_color_tables()
 	floor: ^Surface
-	for i in 0 ..< len(surfaces) {
+	for i in 0 ..< surface_count {
 		if surfaces[i].dir.z > 0 {
 			floor = &surfaces[i]
 			break
