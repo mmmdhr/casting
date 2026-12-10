@@ -38,6 +38,10 @@ GUI_SMALL_FONT_SIZE :: f32(13)
 // the scale stays near one, so thin strokes stay intact.
 GUI_FONT_LOAD_SIZE :: 16
 GUI_ROW_HEIGHT :: f32(20)
+GUI_SETTINGS_PANEL_WIDTH :: f32(300)
+GUI_INSPECTOR_PANEL_WIDTH :: f32(280)
+// the smallest width a side panel keeps when the window is wide enough.
+GUI_PANEL_MIN_WIDTH :: f32(180)
 GUI_PANEL_BG :: rl.Color{28, 28, 34, 255}
 GUI_TITLE_BG :: rl.Color{48, 50, 58, 255}
 GUI_HEADER_BG :: rl.Color{42, 44, 52, 255}
@@ -61,6 +65,65 @@ Gui_Window :: struct {
 }
 
 gui_settings_window: Gui_Window
+
+// the side panel widths for one window width.
+// stored window widths are the requested widths. a stored width under
+// the minimum reads as the default width. when both panels together
+// leave less than the minimum viewport width, both panels shrink by
+// the same share, so the viewport between them keeps its minimum width.
+gui_panel_widths :: proc(window_width: i32) -> (left_width: f32, right_width: f32) {
+	left_width = gui_settings_window.rect.width
+	if left_width < GUI_PANEL_MIN_WIDTH {
+		left_width = GUI_SETTINGS_PANEL_WIDTH
+	}
+
+	right_width = inspector_window_state.rect.width
+	if right_width < GUI_PANEL_MIN_WIDTH {
+		right_width = GUI_INSPECTOR_PANEL_WIDTH
+	}
+
+	available := f32(window_width - VIEWPORT_MINIMUM_AVAILABLE_WIDTH)
+	if available < 0 {
+		available = 0
+	}
+
+	total := left_width + right_width
+	if total > available && total > 0 {
+		left_width = available * left_width / total
+		right_width = available - left_width
+	}
+
+	return
+}
+
+// the side panel rects for one window size.
+// the settings panel sticks to the top left corner and the inspector
+// panel sticks to the top right corner. both panels span the full
+// window height. a collapsed inspector panel keeps only its collapsed
+// height at the top right corner.
+gui_panel_rects :: proc(window_width: i32, window_height: i32) -> (left: rl.Rectangle, right: rl.Rectangle) {
+	if window_width <= 0 || window_height <= 0 {
+		return
+	}
+
+	left_width, right_width := gui_panel_widths(window_width)
+	left = {0, 0, left_width, f32(window_height)}
+	right = {f32(window_width) - right_width, 0, right_width, f32(window_height)}
+
+	if inspector_collapsed {
+		right.height = min(f32(INSPECTOR_COLLAPSED_HEIGHT), f32(window_height))
+	}
+
+	return
+}
+
+// pin both panel windows to their corners for the current window size.
+// the stored widths stay the requested widths for the next frame.
+gui_sync_panel_layout :: proc() {
+	left, right := gui_panel_rects(rl.GetRenderWidth(), rl.GetRenderHeight())
+	gui_settings_window.rect = left
+	inspector_window_state.rect = right
+}
 
 Inspector_Draft_Signature :: struct {
 	position:           rl.Vector3,
@@ -670,6 +733,8 @@ gui_text_input_row :: proc(
 }
 
 // open a window element with a title bar and, when show_body is true, a scrollable body.
+// with has_header false the window is a side panel. it has no title bar
+// and no title drag. the caller pins its rect to a screen corner.
 // close it with gui_window_end in all cases.
 // layers order overlapping windows. a title drag updates the rect for the next frame.
 gui_window_begin :: proc(
@@ -678,9 +743,10 @@ gui_window_begin :: proc(
 	title: string,
 	layer: int,
 	show_body: bool,
+	has_header: bool,
 ) -> bool {
 	window_height := window.rect.height
-	if !show_body {
+	if !show_body && has_header {
 		window_height = 26
 	}
 	title_id := orui.to_id(id, 1)
@@ -703,55 +769,57 @@ gui_window_begin :: proc(
 		},
 	)
 
-	orui.element(
-		orui.id(title_id),
-		{
-			layout = .Flex,
-			direction = .LeftToRight,
-			width = orui.grow(),
-			height = orui.fixed(26),
-			padding = orui.padding(8, 3),
-			gap = 6,
-			align_cross = .Center,
-			background_color = GUI_TITLE_BG,
-			border = {0, 0, 1, 0},
-			border_color = GUI_BORDER_COL,
-			corner_radius = {4, 4, 0, 0},
-			capture = .True,
-			cursor = .Resize_All,
-		},
-	)
+	if has_header {
+		orui.element(
+			orui.id(title_id),
+			{
+				layout = .Flex,
+				direction = .LeftToRight,
+				width = orui.grow(),
+				height = orui.fixed(26),
+				padding = orui.padding(8, 3),
+				gap = 6,
+				align_cross = .Center,
+				background_color = GUI_TITLE_BG,
+				border = {0, 0, 1, 0},
+				border_color = GUI_BORDER_COL,
+				corner_radius = {4, 4, 0, 0},
+				capture = .True,
+				cursor = .Resize_All,
+			},
+		)
 
-	orui.label(
-		orui.id(title_id, 1),
-		title,
-		{
-			font_size = GUI_SMALL_FONT_SIZE,
-			color = GUI_TEXT_COL,
-			align = {.Start, .Center},
-			overflow = .Visible,
-			disabled = .True,
-		},
-	)
+		orui.label(
+			orui.id(title_id, 1),
+			title,
+			{
+				font_size = GUI_SMALL_FONT_SIZE,
+				color = GUI_TEXT_COL,
+				align = {.Start, .Center},
+				overflow = .Visible,
+				disabled = .True,
+			},
+		)
 
-	orui.end_element()
+		orui.end_element()
 
-	if orui.captured(title_id) {
-		mouse_delta := rl.GetMouseDelta()
-		window.rect.x += mouse_delta.x
-		window.rect.y += mouse_delta.y
-		render_width := rl.GetRenderWidth()
-		render_height := rl.GetRenderHeight()
-		max_x := f32(render_width) - 48
-		if max_x < -window.rect.width + 48 {
-			max_x = -window.rect.width + 48
+		if orui.captured(title_id) {
+			mouse_delta := rl.GetMouseDelta()
+			window.rect.x += mouse_delta.x
+			window.rect.y += mouse_delta.y
+			render_width := rl.GetRenderWidth()
+			render_height := rl.GetRenderHeight()
+			max_x := f32(render_width) - 48
+			if max_x < -window.rect.width + 48 {
+				max_x = -window.rect.width + 48
+			}
+			max_y := f32(render_height) - 28
+			if max_y < 0 {
+				max_y = 0
+			}
+			window.rect.x = clamp(window.rect.x, -window.rect.width + 48, max_x)
+			window.rect.y = clamp(window.rect.y, 0, max_y)
 		}
-		max_y := f32(render_height) - 28
-		if max_y < 0 {
-			max_y = 0
-		}
-		window.rect.x = clamp(window.rect.x, -window.rect.width + 48, max_x)
-		window.rect.y = clamp(window.rect.y, 0, max_y)
 	}
 
 	gui_window_body_open = false
@@ -983,11 +1051,8 @@ gui_init :: proc() {
 	gui_cursor_current = rl.MouseCursor.DEFAULT
 	gui_window_body_open = false
 
-	render_width := rl.GetRenderWidth()
 	render_height := rl.GetRenderHeight()
-	settings_width := min(i32(300), max(i32(80), render_width - 20))
-	settings_height := min(i32(600), max(i32(80), render_height - 20))
-	gui_settings_window.rect = {10, 10, f32(settings_width), f32(settings_height)}
+	gui_settings_window.rect = {0, 0, GUI_SETTINGS_PANEL_WIDTH, f32(render_height)}
 	gui_settings_window.resizable = true
 
 	gui_render_width_input = strings.builder_make()
@@ -1127,8 +1192,12 @@ gui_draw :: proc() {
 		gui_cursor_current = next_cursor
 	}
 
+	// the side panels stick to the top corners. pin their rects before
+	// the draw calls. the viewport reads the same rects each frame.
+	gui_sync_panel_layout()
+
 	settings_id := orui.to_id("settings-window")
-	settings_body_shown := gui_window_begin(&gui_settings_window, settings_id, "Render Settings", 10, true)
+	settings_body_shown := gui_window_begin(&gui_settings_window, settings_id, "", 10, true, false)
 
 	if settings_body_shown {
 		gui_label_row(orui.to_id("settings-help"), "RMB/MMB: look | WASD: fly")

@@ -48,7 +48,6 @@ RENDER_HEIGHT :: 400
 MINIMUM_RENDER_DIMENSION :: 1
 MAXIMUM_RENDER_DIMENSION :: 4096
 MAXIMUM_RENDER_PIXELS :: 8388608
-VIEWPORT_SIDE_RESERVE_WIDTH :: 310
 VIEWPORT_MINIMUM_AVAILABLE_WIDTH :: 160
 BACKGROUND_COLOR :: rl.BLACK
 WINDOW_WIDTH :: 1280
@@ -169,18 +168,6 @@ limited_render_size :: proc(requested_width, requested_height: i32) -> (i32, i32
 	return limited_width, limited_height
 }
 
-// reserve width on each side of the viewport. the left side holds the
-// settings window area. the right side holds the inspector window. equal
-// reserves keep the middle area centered in the full window.
-viewport_side_reserve_width :: proc(window_width: i32) -> i32 {
-	reserve_room := (window_width - VIEWPORT_MINIMUM_AVAILABLE_WIDTH) / 2
-	if reserve_room < 0 {
-		return 0
-	}
-
-	return min(i32(VIEWPORT_SIDE_RESERVE_WIDTH), reserve_room)
-}
-
 computed_viewport_rect :: proc(
 	area_width, area_height: i32,
 	source_width, source_height: i32,
@@ -210,10 +197,8 @@ computed_viewport_rect :: proc(
 }
 
 // viewport_rect returns the destination rectangle in window pixels. the
-// rectangle is always centered in the window. equal reserves on both
-// sides keep the center of the middle area at the window center. the
-// settings window sits in the left reserve and the inspector window
-// sits in the right reserve.
+// rectangle is centered between the two side panels. the panel rects
+// come from gui_panel_rects, so the scene never draws under a panel.
 viewport_rect :: proc() -> rl.Rectangle {
 	window_width := rl.GetRenderWidth()
 	window_height := rl.GetRenderHeight()
@@ -228,8 +213,9 @@ viewport_rect :: proc() -> rl.Rectangle {
 		source_height = render_settings.render_height
 	}
 
-	side_reserve := viewport_side_reserve_width(window_width)
-	available_width := window_width - 2 * side_reserve
+	left_panel, right_panel := gui_panel_rects(window_width, window_height)
+	available_x := i32(left_panel.x + left_panel.width)
+	available_width := i32(right_panel.x) - available_x
 	rect_in_area := computed_viewport_rect(
 		available_width,
 		window_height,
@@ -237,7 +223,7 @@ viewport_rect :: proc() -> rl.Rectangle {
 		source_height,
 		g_viewport_mode,
 	)
-	rect_in_area.x += f32(side_reserve)
+	rect_in_area.x += f32(available_x)
 	return rect_in_area
 }
 

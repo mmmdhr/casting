@@ -1143,23 +1143,15 @@ inspector_draw :: proc() {
 
 	inspector_id := orui.to_id("inspector-window")
 
-	if inspector_window_state.rect.width <= 0 {
-		start_x := max(f32(rl.GetRenderWidth() - 290), 0)
-		expanded_height := clamp(f32(inspector_expanded_height), 140, max(f32(rl.GetRenderHeight() - 20), 140))
-		inspector_window_state.rect = {start_x, 10, 280, expanded_height}
-		inspector_window_state.resizable = false
-	}
-
+	// gui_sync_panel_layout in gui_draw pins this rect to the top right
+	// corner each frame. expanded means the full window height.
+	// collapsed keeps the collapsed height but still shows the mode row.
+	inspector_window_state.resizable = false
 	if !inspector_collapsed {
 		inspector_expanded_height = i32(inspector_window_state.rect.height)
-		inspector_window_state.rect.height = f32(inspector_expanded_height)
-	} else {
-		inspector_window_state.rect.height = f32(INSPECTOR_COLLAPSED_HEIGHT)
 	}
 
-	// collapsed keeps the height at the collapsed size but still shows the mode row.
-	// expanded restores the stored expanded height.
-	body_shown := gui_window_begin(&inspector_window_state, inspector_id, "Object Inspector", 20, true)
+	body_shown := gui_window_begin(&inspector_window_state, inspector_id, "", 20, true, false)
 
 	if body_shown {
 		// one exclusive set of three gizmo modes. radios show the active mode.

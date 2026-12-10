@@ -197,12 +197,7 @@ scene_log_place_window :: proc() {
 	width := min(f32(SCENE_LOG_DEFAULT_WIDTH), max(f32(180), render_width - 20))
 	height := min(f32(scene_log_expanded_height), max(f32(120), render_height - 20))
 
-	settings_width := min(f32(300), max(f32(80), render_width - 20))
-	settings_height := min(f32(600), max(f32(80), render_height - 20))
-	settings_rect := rl.Rectangle{10, 10, settings_width, settings_height}
-
-	inspector_height := clamp(f32(440), f32(140), max(render_height - 20, f32(140)))
-	inspector_rect := rl.Rectangle{max(render_width - 290, 0), 10, 280, inspector_height}
+	settings_rect, inspector_rect := gui_panel_rects(rl.GetRenderWidth(), rl.GetRenderHeight())
 
 	candidates := [5]rl.Rectangle {
 		{(render_width - width) / 2, render_height - height - 10, width, height},
@@ -282,7 +277,7 @@ gui_draw_scene_log :: proc() {
 	}
 	scene_log_applied_open = scene_log_open
 
-	body_shown := gui_window_begin(&scene_log_window, window_id, "Log", 30, true)
+	body_shown := gui_window_begin(&scene_log_window, window_id, "Log", 30, true, true)
 
 	if body_shown {
 		gui_row_begin(orui.to_id(window_id, 10))
