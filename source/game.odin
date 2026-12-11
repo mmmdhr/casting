@@ -73,7 +73,17 @@ SCREEN_TILE_SIZE :: 16
 PRIMARY_CULLING :: true
 PROGRESSIVE_RENDER :: true
 
+// the background mode picks what a ray miss shows. skybox samples the
+// cube textures by ray direction. plain color gives one flat color and
+// ignores the ray direction.
+Background_Mode :: enum {
+	SKYBOX,
+	PLAIN_COLOR,
+}
+
 Render_Settings :: struct {
+	background_mode:              Background_Mode,
+	background_color:             rl.Color,
 	render_width:                 i32,
 	render_height:                i32,
 	camera_origin:                rl.Vector3,
@@ -93,6 +103,8 @@ Render_Settings :: struct {
 }
 
 render_settings := Render_Settings {
+	background_mode           = .SKYBOX,
+	background_color          = BACKGROUND_COLOR,
 	render_width              = RENDER_WIDTH,
 	render_height             = RENDER_HEIGHT,
 	camera_origin             = CAMERA_ORIGIN,
@@ -666,11 +678,14 @@ bind_all_textures :: proc() {
 
 	// keep any face the scene deliberately left on a non-texture shader
 	// (for example Plain_Color_Shader) instead of loading a texture over it.
-	for face in Cube_Face {
-		#partial switch face_shader in skybox[face].shader {
-		case Texture_Shader:
-			tasks[task_count] = {material = &skybox[face], path = SKYBOX_PATHS[face]}
-			task_count += 1
+	// plain color mode needs no skybox files, so it skips the loads.
+	if render_settings.background_mode == .SKYBOX {
+		for face in Cube_Face {
+			#partial switch face_shader in skybox[face].shader {
+			case Texture_Shader:
+				tasks[task_count] = {material = &skybox[face], path = SKYBOX_PATHS[face]}
+				task_count += 1
+			}
 		}
 	}
 	task_slice := tasks[:task_count]
@@ -725,6 +740,38 @@ bind_all_textures :: proc() {
 			scene_log(.ERROR, fmt.tprintf("texture load failed: %s", WATER_NORMAL_PATH))
 		} else if task.floor {
 			scene_log(.INFO, fmt.tprintf("texture loaded: %s", WATER_NORMAL_PATH))
+		}
+	}
+}
+
+// load any skybox face that has no pixels yet. the startup path loads
+// the faces in skybox mode. a face can still miss its pixels when the
+// app starts in plain color mode or a file was absent at startup. one
+// attempt is enough. a missing file stays missing and the fallback
+// color shows instead.
+skybox_load_attempted: bool
+
+ensure_skybox_textures_loaded :: proc() {
+	if skybox_load_attempted {
+		return
+	}
+	skybox_load_attempted = true
+
+	for face in Cube_Face {
+		needs_load := false
+
+		#partial switch face_shader in skybox[face].shader {
+		case Texture_Shader:
+			needs_load = face_shader.data == nil
+		}
+		if !needs_load {
+			continue
+		}
+
+		if material_bind_texture(&skybox[face], SKYBOX_PATHS[face]) {
+			scene_log(.INFO, fmt.tprintf("texture loaded: %s", SKYBOX_PATHS[face]))
+		} else {
+			scene_log(.ERROR, fmt.tprintf("texture load failed: %s", SKYBOX_PATHS[face]))
 		}
 	}
 }
@@ -872,9 +919,20 @@ apply_render_settings :: proc(requested_settings: Render_Settings) {
 		free_pending_screen()
 	}
 
+	// a background change also changes the ambient cube, because the
+	// cube is built from background samples. a return to skybox mode
+	// loads any face that has no pixels yet.
+	background_changed := settings.background_mode != render_settings.background_mode ||
+		settings.background_color != render_settings.background_color
 	render_settings = settings
 	g_render_restart_requested = false
 	g_render_cancelled = false
+	if render_settings.background_mode == .SKYBOX {
+		ensure_skybox_textures_loaded()
+	}
+	if background_changed {
+		compile_ambient_cube()
+	}
 
 	// do not clear the buffer or upload a blank texture. a preview stage
 	// uploads only its own rect. the full stage traces one ray for each

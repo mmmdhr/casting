@@ -161,7 +161,7 @@ compile_ambient_cube :: proc() {
 				dir := d * inv_length
 				// the texel area is common to all samples. the area cancels in the normalization by total weight.
 				solid_angle := inv_length * inv_length * inv_length
-				color := linear_rgb(sample_skybox(dir, BACKGROUND_COLOR))
+				color := linear_rgb(sample_background(dir, BACKGROUND_COLOR))
 				hits_floor := floor != nil && l.dot(dir, floor.dir) < 0
 
 				for axis in Cube_Face {

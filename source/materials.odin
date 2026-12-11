@@ -114,6 +114,17 @@ sample_skybox :: proc(d: rl.Vector3, fallback: rl.Color) -> rl.Color {
 	return material_color(mat, rl.Vector2{(u + 1) * 0.5, (v + 1) * 0.5})
 }
 
+// sample the background for one ray direction. plain color mode
+// returns the flat color and ignores the direction. skybox mode
+// samples the cube textures.
+sample_background :: proc(d: rl.Vector3, fallback: rl.Color) -> rl.Color {
+	if render_settings.background_mode == .PLAIN_COLOR {
+		return render_settings.background_color
+	}
+
+	return sample_skybox(d, fallback)
+}
+
 // load one png or jpeg file as owned rgba bytes. decode in a local scratch arena.
 // free the arena at return, also on bad files. the pixels use the caller allocator.
 // each call has its own arena and context. parallel calls share no state.

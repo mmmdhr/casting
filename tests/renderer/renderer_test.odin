@@ -255,6 +255,56 @@ test_render_worker_owned_rows :: proc(t: ^testing.T) {
 	game.g_render_job = previous_job
 }
 
+// a ray miss shows the plain color in plain color mode. the direction
+// does not matter. in skybox mode a miss with no face pixels shows the
+// fallback color, as before.
+@(test)
+test_background_miss_plain_and_skybox :: proc(t: ^testing.T) {
+	previous_mode := game.render_settings.background_mode
+	previous_color := game.render_settings.background_color
+	previous_spheres := game.sphere_count
+	previous_surfaces := game.surface_count
+	previous_triangles := game.triangle_count
+	previous_cubes := game.cube_count
+	previous_cones := game.cone_count
+	defer {
+		game.render_settings.background_mode = previous_mode
+		game.render_settings.background_color = previous_color
+		game.sphere_count = previous_spheres
+		game.surface_count = previous_surfaces
+		game.triangle_count = previous_triangles
+		game.cube_count = previous_cubes
+		game.cone_count = previous_cones
+	}
+
+	// an empty scene makes every ray miss.
+	game.sphere_count = 0
+	game.surface_count = 0
+	game.triangle_count = 0
+	game.cube_count = 0
+	game.cone_count = 0
+
+	plain := rl.Color{10, 20, 30, 255}
+	fallback := rl.Color{1, 2, 3, 255}
+	game.render_settings.background_color = plain
+
+	game.render_settings.background_mode = .PLAIN_COLOR
+	testing.expect(t, game.sample_background(rl.Vector3{1, 0, 0}, fallback) == plain, "plain mode must give the flat color for +x")
+	testing.expect(t, game.sample_background(rl.Vector3{0, -1, 0}, fallback) == plain, "plain mode must give the flat color for -y")
+	testing.expect(t, game.sample_background(rl.Vector3{0, 0, -1}, fallback) == plain, "plain mode must give the flat color for -z")
+
+	plain_miss, plain_hit := game.trace_ray(rl.Vector3{}, rl.Vector3{1, 0, 0}, fallback, &game.no_culling)
+	testing.expect(t, plain_hit < 0, "an empty scene ray must miss")
+	testing.expect(t, plain_miss == plain, "a plain color miss must give exactly the selected color")
+
+	game.render_settings.background_mode = .SKYBOX
+	testing.expect(t, game.sample_background(rl.Vector3{1, 0, 0}, fallback) == fallback, "skybox mode with no face pixels must give the fallback")
+
+	sky_miss, sky_hit := game.trace_ray(rl.Vector3{}, rl.Vector3{1, 0, 0}, fallback, &game.no_culling)
+	testing.expect(t, sky_hit < 0, "an empty scene ray must miss in skybox mode too")
+	testing.expect(t, sky_miss == fallback, "a skybox miss with no face pixels must give the fallback")
+}
+
 // a checkerboard with zero uv offset samples as before the offset existed.
 // one cell is 1 / size in uv. size 4 and dyadic uv values keep floors exact.
 @(test)

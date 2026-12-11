@@ -179,7 +179,7 @@ render_color_at :: proc(
 	ray_dir *= camera_rotation
 	pixel_color, first_hit_distance := trace_ray(render_settings.camera_origin, ray_dir, background, mask)
 	if first_hit_distance >= 0 {
-		fog_color := sample_skybox(ray_dir, background)
+		fog_color := sample_background(ray_dir, background)
 		pixel_color = fog(first_hit_distance, pixel_color, fog_color)
 	}
 	return pixel_color
@@ -549,7 +549,7 @@ trace_ray :: proc(
 		go, isc := cast_ray(ray_origin, ray_dir, -1, mask = mask)
 
 		if isc.dist < 0 {
-			sky_color := sample_skybox(ray_dir, background)
+			sky_color := sample_background(ray_dir, background)
 			color = add_color_scaled(color, sky_color, reflection_weight)
 			break
 		}

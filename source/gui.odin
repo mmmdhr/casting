@@ -24,6 +24,12 @@ gui_font_path: string
 
 gui_render_width_input: strings.Builder
 gui_render_height_input: strings.Builder
+// the background color sliders edit these float parts. the draw code
+// writes them back into the draft settings color each frame.
+gui_background_red: f32
+gui_background_green: f32
+gui_background_blue: f32
+gui_background_alpha: f32
 gui_resize_requested: bool
 gui_pending_render_width: i32
 gui_pending_render_height: i32
@@ -1070,6 +1076,10 @@ gui_init :: proc() {
 
 	gui_first_frame = true
 	gui_draft_settings = render_settings
+	gui_background_red = f32(render_settings.background_color.r)
+	gui_background_green = f32(render_settings.background_color.g)
+	gui_background_blue = f32(render_settings.background_color.b)
+	gui_background_alpha = f32(render_settings.background_color.a)
 	gui_draft_viewport_mode = g_viewport_mode
 	gui_text_input_active = false
 	gui_resize_requested = false
@@ -1247,6 +1257,33 @@ gui_draw :: proc() {
 			set_viewport_mode(.FIT_BILINEAR)
 		}
 		gui_row_end()
+
+		// the background mode picks what a ray miss shows. the color
+		// sliders show only in plain color mode.
+		gui_row_begin(orui.to_id("settings-background-row"))
+		if gui_radio(orui.to_id("background-mode-skybox"), "skybox", gui_draft_settings.background_mode == .SKYBOX) {
+			gui_draft_settings.background_mode = .SKYBOX
+		}
+		if gui_radio(orui.to_id("background-mode-plain"), "plain color", gui_draft_settings.background_mode == .PLAIN_COLOR) {
+			gui_draft_settings.background_mode = .PLAIN_COLOR
+		}
+		gui_row_end()
+
+		if gui_draft_settings.background_mode == .PLAIN_COLOR {
+			material_editor_draw_color_controls(
+				"background",
+				&gui_background_red,
+				&gui_background_green,
+				&gui_background_blue,
+				&gui_background_alpha,
+			)
+			gui_draft_settings.background_color = material_editor_color_from_components(
+				gui_background_red,
+				gui_background_green,
+				gui_background_blue,
+				gui_background_alpha,
+			)
+		}
 
 		// the size text boxes edit only the draft values. the apply button
 		// below is the only path to a real size change, and the change
