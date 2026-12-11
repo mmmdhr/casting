@@ -24,7 +24,9 @@ SCENE_LOG_MAXIMUM_ENTRIES :: 200
 SCENE_LOG_MAXIMUM_MESSAGE_BYTES :: 512
 SCENE_LOG_DEFAULT_WIDTH :: 420
 SCENE_LOG_DEFAULT_HEIGHT :: 200
-SCENE_LOG_COLLAPSED_HEIGHT :: 64
+
+// the collapsed window shows only the title bar plus the window border.
+SCENE_LOG_COLLAPSED_HEIGHT :: 28
 
 scene_log_entries: [dynamic]Scene_Log_Entry
 scene_log_total_count: int
@@ -245,7 +247,7 @@ scene_log_captures_input :: proc() -> bool {
 }
 
 // draw the log in its own movable and resizable window.
-// the collapse button keeps the title bar and the button row visible.
+// the minus and plus button in the title bar hides or shows the body row and the panel.
 // the panel fills the rest of the window and scrolls on its own.
 // the panel text is one wrapped text element. the user selects text
 // with the mouse and copies it with ctrl+c, copies all entries
@@ -260,7 +262,7 @@ gui_draw_scene_log :: proc() {
 	}
 
 	// apply the open state once. a click toggles scene_log_open in the
-	// body below. the next frame sees the change here: a fresh expand
+	// title bar below. the next frame sees the change here: a fresh expand
 	// restores the saved height, a fresh collapse saves the size first.
 	// while expanded, a resize in gui_window_end lands in rect.height
 	// and the saved height follows it on the next frame.
@@ -277,19 +279,25 @@ gui_draw_scene_log :: proc() {
 	}
 	scene_log_applied_open = scene_log_open
 
-	body_shown := gui_window_begin(&scene_log_window, window_id, "Log", 30, true, true)
+	collapse_label := "-"
+
+	if !scene_log_open {
+		collapse_label = "+"
+	}
+
+	body_shown := gui_window_begin(
+		&scene_log_window,
+		window_id,
+		"Log",
+		30,
+		scene_log_open,
+		true,
+		collapse_label,
+		&scene_log_open,
+	)
 
 	if body_shown {
 		gui_row_begin(orui.to_id(window_id, 10))
-
-		collapse_label := "collapse"
-		if !scene_log_open {
-			collapse_label = "expand"
-		}
-
-		if gui_button_width(orui.to_id(window_id, 11), collapse_label, 68) {
-			scene_log_open = !scene_log_open
-		}
 
 		gui_label(orui.to_id(window_id, 12), fmt.tprintf("entries: %d", len(scene_log_entries)))
 

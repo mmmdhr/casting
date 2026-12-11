@@ -737,6 +737,8 @@ gui_text_input_row :: proc(
 // and no title drag. the caller pins its rect to a screen corner.
 // close it with gui_window_end in all cases.
 // layers order overlapping windows. a title drag updates the rect for the next frame.
+// a non-empty title button label draws a button at the right of the title bar.
+// a click on that button toggles the given state. no label means no button.
 gui_window_begin :: proc(
 	window: ^Gui_Window,
 	id: orui.Id,
@@ -744,10 +746,14 @@ gui_window_begin :: proc(
 	layer: int,
 	show_body: bool,
 	has_header: bool,
+	title_button_label: string = "",
+	title_button_open: ^bool = nil,
 ) -> bool {
 	window_height := window.rect.height
+
+	// the title bar height plus the window border on both sides.
 	if !show_body && has_header {
-		window_height = 26
+		window_height = 28
 	}
 	title_id := orui.to_id(id, 1)
 	body_id := orui.to_id(id, 2)
@@ -800,6 +806,28 @@ gui_window_begin :: proc(
 				disabled = .True,
 			},
 		)
+
+		if title_button_label != "" {
+			// the spacer pushes the button to the right edge.
+			// disabled keeps it out of input. a click there still
+			// starts a title drag, as before.
+			orui.element(
+				orui.id(title_id, 2),
+				{
+					width = orui.grow(),
+					height = orui.fixed(1),
+					disabled = .True,
+				},
+			)
+			orui.end_element()
+
+			// the button blocks input below it and takes the pointer
+			// capture from the title bar. a press on the button
+			// toggles the state and does not drag the window.
+			if gui_button_width(orui.to_id(title_id, 3), title_button_label, 68) && title_button_open != nil {
+				title_button_open^ = !title_button_open^
+			}
+		}
 
 		orui.end_element()
 
