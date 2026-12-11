@@ -30,12 +30,6 @@ gui_background_red: f32
 gui_background_green: f32
 gui_background_blue: f32
 gui_background_alpha: f32
-
-// the draft copy of the live light list. sliders and add or delete
-// buttons edit only this copy. the apply path copies it to the
-// live list while no render job runs.
-gui_draft_lights: [SCENE_MAX_PER_KIND]Light
-gui_draft_light_count: int
 gui_resize_requested: bool
 gui_pending_render_width: i32
 gui_pending_render_height: i32
@@ -1086,11 +1080,6 @@ gui_init :: proc() {
 	gui_background_green = f32(render_settings.background_color.g)
 	gui_background_blue = f32(render_settings.background_color.b)
 	gui_background_alpha = f32(render_settings.background_color.a)
-	gui_draft_light_count = clamp(light_count, 0, SCENE_MAX_PER_KIND)
-	gui_draft_lights = {}
-	for draft_index in 0 ..< gui_draft_light_count {
-		gui_draft_lights[draft_index] = lights[draft_index]
-	}
 	gui_draft_viewport_mode = g_viewport_mode
 	gui_text_input_active = false
 	gui_resize_requested = false
@@ -1148,81 +1137,6 @@ settings_differ_without_render_size :: proc() -> bool {
 	draft_without_size.render_width = render_settings.render_width
 	draft_without_size.render_height = render_settings.render_height
 	return draft_without_size != render_settings
-}
-
-gui_lights_differ :: proc() -> bool {
-	if gui_draft_light_count != light_count {
-		return true
-	}
-
-	for draft_index in 0 ..< gui_draft_light_count {
-		if gui_draft_lights[draft_index] != lights[draft_index] {
-			return true
-		}
-	}
-
-	return false
-}
-
-// copy the draft light list to the live list. the caller runs this
-// only while no render job reads the scene.
-gui_apply_lights :: proc() {
-	draft_count := clamp(gui_draft_light_count, 0, SCENE_MAX_PER_KIND)
-	for draft_index in 0 ..< draft_count {
-		lights[draft_index] = gui_draft_lights[draft_index]
-	}
-	for stale_index in draft_count ..< SCENE_MAX_PER_KIND {
-		lights[stale_index] = {}
-	}
-	light_count = draft_count
-
-	// directional sources also feed the ground bounce in the ambient
-	// cube. rebuild it now, before the restarted render reads it.
-	compile_ambient_cube()
-	scene_log(.INFO, fmt.tprintf("lights applied: %d sources", light_count))
-}
-
-// append one source to the draft list only.
-gui_add_draft_light :: proc(light: Light) {
-	if gui_draft_light_count >= SCENE_MAX_PER_KIND {
-		scene_log(
-			.WARNING,
-			fmt.tprintf("light limit reached: %d sources", SCENE_MAX_PER_KIND),
-		)
-		return
-	}
-
-	gui_draft_lights[gui_draft_light_count] = light
-	gui_draft_light_count += 1
-}
-
-// remove one source from the draft list only.
-gui_delete_draft_light :: proc(index: int) {
-	if index < 0 || index >= gui_draft_light_count {
-		return
-	}
-
-	for move_index in index + 1 ..< gui_draft_light_count {
-		gui_draft_lights[move_index - 1] = gui_draft_lights[move_index]
-	}
-	gui_draft_lights[gui_draft_light_count - 1] = {}
-	gui_draft_light_count -= 1
-}
-
-// three component sliders for one light color. the slider writes a
-// local copy each frame, so this proc writes the bytes back at once.
-gui_light_color_sliders :: proc(col: ^rl.Color) {
-	red := f32(col.r)
-	gui_float_slider("light red", &red, 0, 255)
-	col.r = u8(clamp(red, 0, 255))
-
-	green := f32(col.g)
-	gui_float_slider("light green", &green, 0, 255)
-	col.g = u8(clamp(green, 0, 255))
-
-	blue := f32(col.b)
-	gui_float_slider("light blue", &blue, 0, 255)
-	col.b = u8(clamp(blue, 0, 255))
 }
 
 // orui reads raylib input at orui.begin. only escape focus clearing stays here.
@@ -1414,53 +1328,6 @@ gui_draw :: proc() {
 		gui_int_slider("tile size", &gui_draft_settings.screen_tile_size, 4, 64)
 		gui_checkbox(orui.to_id("settings-primary-culling"), "primary culling", &gui_draft_settings.primary_culling)
 		gui_checkbox(orui.to_id("settings-progressive"), "progressive render", &gui_draft_settings.progressive_render)
-
-		// the light controls edit the draft list. a changed draft
-		// restarts the render, and the apply path copies it to the
-		// live list while no render job runs.
-		gui_label_row(
-			orui.to_id("settings-lights-title"),
-			fmt.tprintf("lights %d", gui_draft_light_count),
-		)
-		for light_index in 0 ..< gui_draft_light_count {
-			light := &gui_draft_lights[light_index]
-			switch &source in light {
-			case DirectionalLight:
-				gui_label_row(
-					orui.to_id("settings-light", light_index),
-					fmt.tprintf("light %d directional", light_index),
-				)
-				gui_float_slider("light rot x", &source.rotation.x, -180, 180)
-				gui_float_slider("light rot y", &source.rotation.y, -180, 180)
-				gui_float_slider("light rot z", &source.rotation.z, -180, 180)
-				gui_float_slider("light intensity", &source.intensity, 0, 5)
-				gui_light_color_sliders(&source.col)
-			case PointLight:
-				gui_label_row(
-					orui.to_id("settings-light", light_index),
-					fmt.tprintf("light %d point", light_index),
-				)
-				gui_float_slider("light pos x", &source.x, -20, 20)
-				gui_float_slider("light pos y", &source.y, -20, 20)
-				gui_float_slider("light pos z", &source.z, -20, 20)
-				gui_float_slider("light intensity", &source.intensity, 0, 500)
-				gui_light_color_sliders(&source.col)
-			}
-
-			if gui_button(orui.to_id("settings-delete-light", light_index), "delete light") {
-				gui_delete_draft_light(light_index)
-				break
-			}
-		}
-
-		gui_row_begin(orui.to_id("settings-add-light-row"))
-		if gui_button(orui.to_id("settings-add-directional"), "add directional light") {
-			gui_add_draft_light(DirectionalLight{{30, -60, 120}, rl.WHITE, 0.6})
-		}
-		if gui_button(orui.to_id("settings-add-point"), "add point light") {
-			gui_add_draft_light(PointLight{{2, -2, 4}, rl.WHITE, 20})
-		}
-		gui_row_end()
 	}
 	gui_window_end(&gui_settings_window, settings_id)
 
@@ -1484,7 +1351,7 @@ gui_draw :: proc() {
 	// draft change, the flag stays clear, so the active render can
 	// finish and valid edits are not cancelled in a loop.
 	g_render_restart_requested =
-		settings_differ_without_render_size() || inspector_apply_due() || gui_lights_differ()
+		settings_differ_without_render_size() || inspector_apply_due() || inspector_lights_differ()
 }
 
 gui_material_draft_changed_since_failure :: proc() -> bool {
@@ -1625,8 +1492,8 @@ gui_apply_pending_settings :: proc() {
 		compile_scene()
 	}
 
-	if gui_lights_differ() {
-		gui_apply_lights()
+	if inspector_lights_differ() {
+		inspector_apply_lights()
 		apply_render_settings(gui_combined_settings())
 		return
 	}

@@ -54,12 +54,21 @@ inspector_entries: [INSPECTOR_OBJECT_COUNT]Inspector_Entry
 inspector_selected_kind: Inspector_Kind
 inspector_selected_index: int
 inspector_has_selection: bool
+// the selection holds one object or one light. the light fields are
+// valid only when inspector_selected_is_light is true. the object
+// fields stay untouched then, so object code keeps its old meaning.
+inspector_selected_is_light: bool
+inspector_selected_light_index: int
 inspector_scene_hover_kind: Inspector_Kind
 inspector_scene_hover_index: int
 inspector_scene_hover_valid: bool
+inspector_scene_hover_is_light: bool
+inspector_scene_hover_light_index: int
 inspector_list_hover_kind: Inspector_Kind
 inspector_list_hover_index: int
 inspector_list_hover_valid: bool
+inspector_list_hover_is_light: bool
+inspector_list_hover_light_index: int
 inspector_mode: Gizmo_Mode = .TRANSLATE
 inspector_local_axes: bool
 inspector_collapsed: bool
@@ -79,6 +88,23 @@ inspector_pending_op_valid: bool
 inspector_pending_op_add: bool
 inspector_pending_op_kind: Inspector_Kind
 inspector_pending_op_index: int
+
+// one draft copy of one light source. the color components hold the
+// draft color as floats, so each slider keeps its own stable address.
+Inspector_Light_Draft :: struct {
+	light: Light,
+	red:   f32,
+	green: f32,
+	blue:  f32,
+}
+
+// the draft copy of the live light list. controls in the objects
+// section edit only this copy. the apply path copies it to the live
+// list while no render job runs. the copy syncs from the live list
+// on first use and after an inspector shutdown.
+inspector_draft_lights: [SCENE_MAX_PER_KIND]Inspector_Light_Draft
+inspector_draft_light_count: int
+inspector_lights_draft_ready: bool
 
 inspector_kind_name :: proc(kind: Inspector_Kind) -> string {
 	switch kind {
@@ -296,10 +322,15 @@ inspector_entry_for :: proc(kind: Inspector_Kind, object_index: int) -> ^Inspect
 }
 
 inspector_selected_entry :: proc() -> ^Inspector_Entry {
-	if !inspector_has_selection {
+	if !inspector_has_selection || inspector_selected_is_light {
 		return nil
 	}
 	return inspector_entry_for(inspector_selected_kind, inspector_selected_index)
+}
+
+// return true when the selection holds a scene object, not a light.
+inspector_has_object_selection :: proc() -> bool {
+	return inspector_has_selection && !inspector_selected_is_light
 }
 
 inspector_select :: proc(kind: Inspector_Kind, object_index: int) {
@@ -309,11 +340,52 @@ inspector_select :: proc(kind: Inspector_Kind, object_index: int) {
 	inspector_selected_kind = kind
 	inspector_selected_index = object_index
 	inspector_has_selection = true
+	inspector_selected_is_light = false
 	_ = inspector_entry_for(kind, object_index)
 }
 
 inspector_clear_selection :: proc() {
 	inspector_has_selection = false
+	inspector_selected_is_light = false
+}
+
+// return the draft light for one draft index. the draft list owns the
+// index, because the list rows and sliders edit the draft list.
+inspector_draft_light_at :: proc(light_index: int) -> ^Inspector_Light_Draft {
+	if !inspector_lights_draft_ready {
+		inspector_sync_lights_draft()
+	}
+	if light_index < 0 || light_index >= inspector_draft_light_count {
+		return nil
+	}
+	return &inspector_draft_lights[light_index]
+}
+
+// select one draft light. an out of range index changes nothing.
+inspector_select_light :: proc(light_index: int) {
+	if inspector_draft_light_at(light_index) == nil {
+		return
+	}
+	inspector_has_selection = true
+	inspector_selected_is_light = true
+	inspector_selected_light_index = light_index
+}
+
+// return true when the parameter controls of one draft source may
+// show. only the selected source shows controls, like the transform
+// and material sections show only for a selected object.
+inspector_light_controls_visible :: proc(light_index: int) -> bool {
+	return inspector_has_selection && inspector_selected_is_light &&
+		inspector_selected_light_index == light_index &&
+		inspector_draft_light_at(light_index) != nil
+}
+
+// return the selected draft light, or nil for an object selection.
+inspector_selected_draft_light :: proc() -> ^Inspector_Light_Draft {
+	if inspector_has_selection && inspector_selected_is_light {
+		return inspector_draft_light_at(inspector_selected_light_index)
+	}
+	return nil
 }
 
 // place a new object in front of the live camera. the grid offset keeps
@@ -462,7 +534,7 @@ inspector_delete_object :: proc(kind: Inspector_Kind, object_index: int) -> bool
 	inspector_scene_hover_valid = false
 	inspector_list_hover_valid = false
 	gizmo_reset()
-	if inspector_has_selection && inspector_selected_kind == kind {
+	if inspector_has_object_selection() && inspector_selected_kind == kind {
 		// keep the selection on the object that took the deleted place.
 		// the last object selects the new last one. an empty kind clears it.
 		if count_pointer^ > 0 {
@@ -489,7 +561,7 @@ inspector_queue_add :: proc(kind: Inspector_Kind) -> bool {
 }
 
 inspector_queue_delete_selected :: proc() -> bool {
-	if !inspector_has_selection || inspector_object_at(inspector_selected_kind, inspector_selected_index) == nil {
+	if !inspector_has_object_selection() || inspector_object_at(inspector_selected_kind, inspector_selected_index) == nil {
 		return false
 	}
 	if inspector_pending_op_valid {
@@ -537,6 +609,204 @@ inspector_apply_pending_op :: proc() -> bool {
 	return changed
 }
 
+// make one draft entry from one live source.
+inspector_light_draft_from :: proc(light: Light) -> Inspector_Light_Draft {
+	col := get_light_col(light)
+	return {light = light, red = f32(col.r), green = f32(col.g), blue = f32(col.b)}
+}
+
+// make one live source from one draft entry. the alpha byte of the
+// stored color stays, because light color has no alpha control.
+inspector_light_from_draft :: proc(draft: ^Inspector_Light_Draft) -> Light {
+	light := draft.light
+	switch &source in light {
+	case PointLight:
+		source.col.r = u8(clamp(draft.red, 0, 255))
+		source.col.g = u8(clamp(draft.green, 0, 255))
+		source.col.b = u8(clamp(draft.blue, 0, 255))
+	case DirectionalLight:
+		source.col.r = u8(clamp(draft.red, 0, 255))
+		source.col.g = u8(clamp(draft.green, 0, 255))
+		source.col.b = u8(clamp(draft.blue, 0, 255))
+	}
+	return light
+}
+
+// copy the live light list to the draft list. this is the revert
+// point for light edits: a shutdown clears the ready flag, so the
+// next use copies the live values again.
+inspector_sync_lights_draft :: proc() {
+	inspector_draft_light_count = clamp(light_count, 0, SCENE_MAX_PER_KIND)
+	inspector_draft_lights = {}
+	for draft_index in 0 ..< inspector_draft_light_count {
+		inspector_draft_lights[draft_index] = inspector_light_draft_from(lights[draft_index])
+	}
+	inspector_lights_draft_ready = true
+}
+
+inspector_lights_differ :: proc() -> bool {
+	if !inspector_lights_draft_ready {
+		inspector_sync_lights_draft()
+	}
+
+	if inspector_draft_light_count != light_count {
+		return true
+	}
+
+	for draft_index in 0 ..< inspector_draft_light_count {
+		if inspector_light_from_draft(&inspector_draft_lights[draft_index]) != lights[draft_index] {
+			return true
+		}
+	}
+
+	return false
+}
+
+// copy the draft light list to the live list. the caller runs this
+// only while no render job reads the scene.
+inspector_apply_lights :: proc() {
+	draft_count := clamp(inspector_draft_light_count, 0, SCENE_MAX_PER_KIND)
+	for draft_index in 0 ..< draft_count {
+		lights[draft_index] = inspector_light_from_draft(&inspector_draft_lights[draft_index])
+	}
+	for stale_index in draft_count ..< SCENE_MAX_PER_KIND {
+		lights[stale_index] = {}
+	}
+	light_count = draft_count
+
+	// directional sources also feed the ground bounce in the ambient
+	// cube. rebuild it now, before the restarted render reads it.
+	compile_ambient_cube()
+	scene_log(.INFO, fmt.tprintf("lights applied: %d sources", light_count))
+}
+
+// return true when one draft source differs from the live source at
+// the same index, or when the live list has no such index.
+inspector_light_has_pending :: proc(light_index: int) -> bool {
+	draft := inspector_draft_light_at(light_index)
+	if draft == nil {
+		return false
+	}
+	if light_index >= light_count {
+		return true
+	}
+	return inspector_light_from_draft(draft) != lights[light_index]
+}
+
+// return the viewport anchor of one source. a point source uses its
+// position. a directional source has no position, so the origin is
+// its marker anchor. the anchor only places the marker and gizmo.
+// it never feeds directional shading.
+inspector_light_anchor :: proc(light: Light) -> rl.Vector3 {
+	switch source in light {
+	case PointLight:
+		return {source.x, source.y, source.z}
+	case DirectionalLight:
+		return {}
+	}
+	return {}
+}
+
+// return the direction a directional source shines. the stored
+// rotation gives the direction to the light, so shining is its
+// negation.
+inspector_light_shine_direction :: proc(light: Light) -> (direction: rl.Vector3, valid: bool) {
+	if source, ok := light.(DirectionalLight); ok {
+		return -euler_to_direction(source.rotation), true
+	}
+	return {}, false
+}
+
+// return the gizmo modes one source supports. a point can move. a
+// directional can turn. the gizmo draw call ignores other modes.
+inspector_light_capabilities :: proc(light: Light) -> Gizmo_Capabilities {
+	switch light in light {
+	case PointLight:
+		return {.TRANSLATE}
+	case DirectionalLight:
+		return {.ROTATE}
+	}
+	return {}
+}
+
+inspector_light_gizmo_transform :: proc(draft: ^Inspector_Light_Draft) -> Gizmo_Transform {
+	transform: Gizmo_Transform
+	transform.scale = {1, 1, 1}
+	transform.translation = inspector_light_anchor(draft.light)
+	if source, ok := draft.light.(DirectionalLight); ok {
+		transform.rotation_degrees = source.rotation
+	}
+	return transform
+}
+
+// copy a gizmo result into one draft source. a point stores the new
+// position. a directional stores the new rotation. the draft apply
+// path then writes the live light list while the renderer is idle.
+inspector_apply_light_gizmo_result :: proc(draft: ^Inspector_Light_Draft, transform: Gizmo_Transform, result: Gizmo_Result) {
+	if draft == nil || !result.changed {
+		return
+	}
+	switch &source in draft.light {
+	case PointLight:
+		if inspector_mode == .TRANSLATE {
+			source.x = transform.translation.x
+			source.y = transform.translation.y
+			source.z = transform.translation.z
+		}
+	case DirectionalLight:
+		if inspector_mode == .ROTATE {
+			source.rotation = transform.rotation_degrees
+		}
+	}
+}
+
+// append one source to the draft list only.
+inspector_add_draft_light :: proc(light: Light) {
+	if !inspector_lights_draft_ready {
+		inspector_sync_lights_draft()
+	}
+
+	if inspector_draft_light_count >= SCENE_MAX_PER_KIND {
+		scene_log(
+			.WARNING,
+			fmt.tprintf("light limit reached: %d sources", SCENE_MAX_PER_KIND),
+		)
+		return
+	}
+
+	inspector_draft_lights[inspector_draft_light_count] = inspector_light_draft_from(light)
+	inspector_draft_light_count += 1
+	inspector_select_light(inspector_draft_light_count - 1)
+}
+
+// remove one source from the draft list only. the selection follows
+// the same rule as objects: the source that takes the deleted place,
+// else the new last source, else no selection.
+inspector_delete_draft_light :: proc(index: int) {
+	if index < 0 || index >= inspector_draft_light_count {
+		return
+	}
+
+	for move_index in index + 1 ..< inspector_draft_light_count {
+		inspector_draft_lights[move_index - 1] = inspector_draft_lights[move_index]
+	}
+	inspector_draft_lights[inspector_draft_light_count - 1] = {}
+	inspector_draft_light_count -= 1
+
+	if inspector_has_selection && inspector_selected_is_light {
+		gizmo_reset()
+		if inspector_selected_light_index > index {
+			inspector_selected_light_index -= 1
+		} else if inspector_selected_light_index == index {
+			if inspector_draft_light_count > 0 {
+				inspector_select_light(min(index, inspector_draft_light_count - 1))
+			} else {
+				inspector_clear_selection()
+			}
+		}
+	}
+}
+
 // reset all inspector and gizmo state. the integrator calls this from the gui shutdown path, for example beside gui_shutdown.
 inspector_shutdown :: proc() {
 	gizmo_reset()
@@ -552,12 +822,18 @@ inspector_shutdown :: proc() {
 	inspector_selected_kind = .SPHERE
 	inspector_selected_index = 0
 	inspector_has_selection = false
+	inspector_selected_is_light = false
+	inspector_selected_light_index = 0
 	inspector_scene_hover_kind = .SPHERE
 	inspector_scene_hover_index = 0
 	inspector_scene_hover_valid = false
+	inspector_scene_hover_is_light = false
+	inspector_scene_hover_light_index = 0
 	inspector_list_hover_kind = .SPHERE
 	inspector_list_hover_index = 0
 	inspector_list_hover_valid = false
+	inspector_list_hover_is_light = false
+	inspector_list_hover_light_index = 0
 	inspector_mode = .TRANSLATE
 	inspector_local_axes = false
 	inspector_collapsed = false
@@ -573,6 +849,9 @@ inspector_shutdown :: proc() {
 	inspector_pending_op_add = false
 	inspector_pending_op_kind = .SPHERE
 	inspector_pending_op_index = 0
+	inspector_draft_lights = {}
+	inspector_draft_light_count = 0
+	inspector_lights_draft_ready = false
 }
 
 inspector_mouse_over_window :: proc() -> bool {
@@ -1149,6 +1428,108 @@ inspector_apply_gizmo_result :: proc(entry: ^Inspector_Entry, transform: Gizmo_T
 	}
 }
 
+LIGHT_MARKER_RADIUS :: f32(10)
+LIGHT_MARKER_HIT_RADIUS :: f32(14)
+
+// return the screen position of one draft source marker.
+inspector_light_marker_screen :: proc(light_index: int) -> (screen_position: rl.Vector2, valid: bool) {
+	draft := inspector_draft_light_at(light_index)
+	if draft == nil {
+		return {}, false
+	}
+	return inspector_project_point(inspector_light_anchor(draft.light))
+}
+
+// find the draft source whose marker sits nearest to one screen
+// position, within the hit radius. a nearer marker wins over a
+// farther one, so stacked markers stay unambiguous.
+inspector_light_at_screen :: proc(screen_position: rl.Vector2) -> (light_index: int, found: bool) {
+	if !inspector_lights_draft_ready {
+		inspector_sync_lights_draft()
+	}
+	best_distance := LIGHT_MARKER_HIT_RADIUS
+	for current_index in 0 ..< inspector_draft_light_count {
+		marker_screen, marker_valid := inspector_light_marker_screen(current_index)
+		if !marker_valid {
+			continue
+		}
+		marker_distance := gizmo_point_distance(screen_position, marker_screen)
+		if marker_distance <= best_distance {
+			best_distance = marker_distance
+			light_index = current_index
+			found = true
+		}
+	}
+	return
+}
+
+// draw one draft source marker over the screen texture. a point
+// draws a filled dot at its position. a directional draws the dot
+// at the origin anchor plus an arrow along its shining direction.
+inspector_draw_light_marker :: proc(light_index: int) {
+	draft := inspector_draft_light_at(light_index)
+	if draft == nil {
+		return
+	}
+	anchor := inspector_light_anchor(draft.light)
+	anchor_screen, anchor_valid := inspector_project_point(anchor)
+	if !anchor_valid {
+		return
+	}
+	is_selected := inspector_has_selection && inspector_selected_is_light &&
+		inspector_selected_light_index == light_index
+	is_hovered := (inspector_scene_hover_valid && inspector_scene_hover_is_light &&
+		inspector_scene_hover_light_index == light_index) ||
+		(inspector_list_hover_valid && inspector_list_hover_is_light &&
+		inspector_list_hover_light_index == light_index)
+	marker_color := rl.Color {
+		u8(clamp(draft.red, 0, 255)),
+		u8(clamp(draft.green, 0, 255)),
+		u8(clamp(draft.blue, 0, 255)),
+		255,
+	}
+
+	if shine_direction, has_direction := inspector_light_shine_direction(draft.light); has_direction {
+		view := gizmo_current_view()
+		arrow_length := l.length(anchor - view.origin) * 0.3
+		if arrow_length > 1e-6 {
+			end_screen, end_valid := inspector_project_point(anchor + shine_direction * arrow_length)
+			if end_valid {
+				rl.DrawLineEx(anchor_screen, end_screen, 3, marker_color)
+				screen_direction := end_screen - anchor_screen
+				if l.length(screen_direction) > 1e-6 {
+					unit_direction := l.normalize(screen_direction)
+					perpendicular := rl.Vector2{-unit_direction.y, unit_direction.x}
+					arrow_color := marker_color
+					rl.DrawLineEx(end_screen, end_screen - unit_direction * 10 + perpendicular * 5, 3, arrow_color)
+					rl.DrawLineEx(end_screen, end_screen - unit_direction * 10 - perpendicular * 5, 3, arrow_color)
+				}
+			}
+		}
+	}
+
+	radius := LIGHT_MARKER_RADIUS
+	if is_selected {
+		radius = LIGHT_MARKER_RADIUS + 3
+	}
+	rl.DrawCircleV(anchor_screen, radius, marker_color)
+	rl.DrawCircleLinesV(anchor_screen, radius, rl.Color{18, 18, 22, 255})
+	if is_selected {
+		rl.DrawCircleLinesV(anchor_screen, radius + 4, rl.Color{255, 220, 80, 255})
+	} else if is_hovered {
+		rl.DrawCircleLinesV(anchor_screen, radius + 3, rl.WHITE)
+	}
+}
+
+inspector_draw_light_markers :: proc() {
+	if !inspector_lights_draft_ready {
+		inspector_sync_lights_draft()
+	}
+	for light_index in 0 ..< inspector_draft_light_count {
+		inspector_draw_light_marker(light_index)
+	}
+}
+
 // draw outlines and the gizmo above the screen texture. the integrator calls this before the gui drawing.
 inspector_overlay :: proc() {
 	mouse_position := rl.GetMousePosition()
@@ -1161,12 +1542,23 @@ inspector_overlay :: proc() {
 		mouse_position.y < viewport_rectangle.y + viewport_rectangle.height
 
 	inspector_scene_hover_valid = false
+	inspector_scene_hover_is_light = false
 	if !mouse_over_window && mouse_inside_viewport && !gizmo_captures_input() {
-		hover_kind, hover_index, hover_found := inspector_pick_at(mouse_position)
-		if hover_found {
-			inspector_scene_hover_kind = hover_kind
-			inspector_scene_hover_index = hover_index
+		// a marker sits over the scene image, so it wins the hover
+		// over an object behind it. the object pick still runs for
+		// every other point.
+		hover_light_index, hover_light_found := inspector_light_at_screen(mouse_position)
+		if hover_light_found {
 			inspector_scene_hover_valid = true
+			inspector_scene_hover_is_light = true
+			inspector_scene_hover_light_index = hover_light_index
+		} else {
+			hover_kind, hover_index, hover_found := inspector_pick_at(mouse_position)
+			if hover_found {
+				inspector_scene_hover_kind = hover_kind
+				inspector_scene_hover_index = hover_index
+				inspector_scene_hover_valid = true
+			}
 		}
 	}
 
@@ -1181,9 +1573,13 @@ inspector_overlay :: proc() {
 		}
 	}
 
+	// light markers draw first. the selected outline and the gizmo
+	// draw over them, so a marker never hides the gizmo handles.
+	inspector_draw_light_markers()
+
 	gizmo_result: Gizmo_Result
 	gizmo_started := false
-	if inspector_has_selection {
+	if inspector_has_object_selection() {
 		entry := inspector_selected_entry()
 		if entry != nil {
 			transform := inspector_gizmo_transform_for(entry)
@@ -1198,11 +1594,30 @@ inspector_overlay :: proc() {
 			gizmo_started = gizmo_result.drag_started
 			inspector_apply_gizmo_result(entry, transform, gizmo_result)
 		}
+	} else if inspector_has_selection && inspector_selected_is_light {
+		draft := inspector_selected_draft_light()
+		if draft != nil {
+			transform := inspector_light_gizmo_transform(draft)
+			gizmo_result = gizmo_draw(
+				&transform,
+				inspector_mode,
+				inspector_light_capabilities(draft.light),
+				inspector_local_axes,
+				true,
+				mouse_over_window,
+			)
+			gizmo_started = gizmo_result.drag_started
+			inspector_apply_light_gizmo_result(draft, transform, gizmo_result)
+		}
 	}
 
-	// a primary mouse press in the viewport selects the picked object. a press on a gizmo handle starts the gizmo drag instead.
+	// a primary mouse press in the viewport selects the hovered
+	// marker or object. a press on a gizmo handle starts the gizmo
+	// drag instead.
 	if rl.IsMouseButtonPressed(.LEFT) && mouse_inside_viewport && !mouse_over_window && !gizmo_started && !gizmo_result.dragging {
-		if inspector_scene_hover_valid {
+		if inspector_scene_hover_valid && inspector_scene_hover_is_light {
+			inspector_select_light(inspector_scene_hover_light_index)
+		} else if inspector_scene_hover_valid {
 			inspector_select(inspector_scene_hover_kind, inspector_scene_hover_index)
 		} else {
 			inspector_clear_selection()
@@ -1212,21 +1627,27 @@ inspector_overlay :: proc() {
 	selected_color := rl.Color{255, 220, 80, 255}
 	hover_color := rl.Color{120, 200, 255, 255}
 	hover_valid := false
+	hover_is_light := false
 	hover_kind: Inspector_Kind
 	hover_index: int
 	if inspector_scene_hover_valid {
 		hover_valid = true
+		hover_is_light = inspector_scene_hover_is_light
 		hover_kind = inspector_scene_hover_kind
 		hover_index = inspector_scene_hover_index
 	} else if inspector_list_hover_valid {
 		hover_valid = true
+		hover_is_light = inspector_list_hover_is_light
 		hover_kind = inspector_list_hover_kind
 		hover_index = inspector_list_hover_index
 	}
-	if hover_valid && (!inspector_has_selection || hover_kind != inspector_selected_kind || hover_index != inspector_selected_index) {
+	// a hovered light needs no outline. its marker ring shows it.
+	if hover_valid && !hover_is_light &&
+	   (!inspector_has_selection || inspector_selected_is_light ||
+	    hover_kind != inspector_selected_kind || hover_index != inspector_selected_index) {
 		inspector_draw_outline(hover_kind, hover_index, hover_color)
 	}
-	if inspector_has_selection {
+	if inspector_has_object_selection() {
 		inspector_draw_outline(inspector_selected_kind, inspector_selected_index, selected_color)
 	}
 }
@@ -1393,6 +1814,10 @@ inspector_mode_name :: proc() -> string {
 
 // draw the object inspector window. the integrator calls this inside the orui frame in gui_draw.
 inspector_draw :: proc() {
+	if !inspector_lights_draft_ready {
+		inspector_sync_lights_draft()
+	}
+
 	entries_snapshot := inspector_entries
 	inspector_list_hover_valid = false
 
@@ -1440,7 +1865,7 @@ inspector_draw :: proc() {
 					for object_index in 0 ..< inspector_kind_count(kind) {
 						entry_index := inspector_entry_index(kind, object_index)
 						entry := &inspector_entries[entry_index]
-						is_selected := inspector_has_selection && inspector_selected_kind == kind && inspector_selected_index == object_index
+						is_selected := inspector_has_object_selection() && inspector_selected_kind == kind && inspector_selected_index == object_index
 						button_label := fmt.tprintf("%s %d", inspector_kind_name(kind), object_index)
 						if is_selected && entry.has_pending {
 							button_label = fmt.tprintf("> %s %d (pending)", inspector_kind_name(kind), object_index)
@@ -1457,6 +1882,7 @@ inspector_draw :: proc() {
 							inspector_list_hover_kind = kind
 							inspector_list_hover_index = object_index
 							inspector_list_hover_valid = true
+							inspector_list_hover_is_light = false
 						}
 					}
 				}
@@ -1483,15 +1909,97 @@ inspector_draw :: proc() {
 				}
 				gui_row_end()
 
-				if inspector_has_selection && inspector_object_at(inspector_selected_kind, inspector_selected_index) != nil {
+				if inspector_has_object_selection() && inspector_object_at(inspector_selected_kind, inspector_selected_index) != nil {
 					if gui_button(orui.to_id(inspector_id, 268), "delete selected") {
 						inspector_queue_delete_selected()
 					}
 				}
+
+				// the light controls edit the draft light list. a changed
+				// draft restarts the render, and the apply path copies it
+				// to the live list while no render job runs.
+				gui_label_row(
+					orui.to_id(inspector_id, 269),
+					fmt.tprintf("lights %d", inspector_draft_light_count),
+				)
+				for light_index in 0 ..< inspector_draft_light_count {
+					draft := &inspector_draft_lights[light_index]
+
+					// one compact row selects the source, in the same
+					// style as an object row. parameters show only
+					// under the selected row, like object sections.
+					light_type_name := "point"
+					if _, is_directional := draft.light.(DirectionalLight); is_directional {
+						light_type_name = "directional"
+					}
+					light_is_selected := inspector_has_selection && inspector_selected_is_light &&
+						inspector_selected_light_index == light_index
+					light_pending := inspector_light_has_pending(light_index)
+					light_button_label := fmt.tprintf("light %d %s", light_index, light_type_name)
+					if light_is_selected && light_pending {
+						light_button_label = fmt.tprintf("> light %d %s (pending)", light_index, light_type_name)
+					} else if light_is_selected {
+						light_button_label = fmt.tprintf("> light %d %s", light_index, light_type_name)
+					} else if light_pending {
+						light_button_label = fmt.tprintf("light %d %s (pending)", light_index, light_type_name)
+					}
+					light_button_id := orui.to_id(inspector_id, 400 + light_index)
+					if gui_button(light_button_id, light_button_label) {
+						inspector_select_light(light_index)
+					}
+					if orui.hovered(light_button_id) {
+						inspector_list_hover_valid = true
+						inspector_list_hover_is_light = true
+						inspector_list_hover_light_index = light_index
+					}
+
+					if inspector_light_controls_visible(light_index) {
+						switch &source in draft.light {
+						case DirectionalLight:
+							gui_float_slider("light rot x", &source.rotation.x, -180, 180)
+							gui_float_slider("light rot y", &source.rotation.y, -180, 180)
+							gui_float_slider("light rot z", &source.rotation.z, -180, 180)
+							gui_float_slider("light intensity", &source.intensity, 0, 5)
+						case PointLight:
+							gui_float_slider("light pos x", &source.x, -20, 20)
+							gui_float_slider("light pos y", &source.y, -20, 20)
+							gui_float_slider("light pos z", &source.z, -20, 20)
+							gui_float_slider("light intensity", &source.intensity, 0, 500)
+						}
+						gui_float_slider("light red", &draft.red, 0, 255)
+						gui_float_slider("light green", &draft.green, 0, 255)
+						gui_float_slider("light blue", &draft.blue, 0, 255)
+
+						if gui_button(orui.to_id(inspector_id, 301 + light_index * 10), "delete light") {
+							inspector_delete_draft_light(light_index)
+							break
+						}
+					}
+				}
+
+				gui_row_begin(orui.to_id(inspector_id, 270))
+				if gui_button_width(orui.to_id(inspector_id, 271), "add directional", 130) {
+					inspector_add_draft_light(DirectionalLight{{30, -60, 120}, rl.WHITE, 0.6})
+				}
+				if gui_button_width(orui.to_id(inspector_id, 272), "add point", 130) {
+					inspector_add_draft_light(PointLight{{2, -2, 4}, rl.WHITE, 20})
+				}
+				gui_row_end()
 				gui_section_end(true)
 			}
 
 			if gui_section_begin(orui.to_id(inspector_id, 21), "transform", &inspector_transform_open, inspector_has_selection) {
+				if inspector_selected_is_light && inspector_has_selection {
+					gui_label_row(orui.to_id(inspector_id, 31), fmt.tprintf("selected: light %d", inspector_selected_light_index))
+					if inspector_selected_draft_light() != nil {
+						switch selected_light in inspector_selected_draft_light().light {
+						case PointLight:
+							gui_label_row(orui.to_id(inspector_id, 32), "gizmo: move only. use the light sliders for the rest.")
+						case DirectionalLight:
+							gui_label_row(orui.to_id(inspector_id, 32), "gizmo: rotate only, at the origin anchor. it does not move the light.")
+						}
+					}
+				}
 				entry := inspector_selected_entry()
 				if entry != nil {
 					gui_label_row(orui.to_id(inspector_id, 31), fmt.tprintf("selected: %s %d", inspector_kind_name(entry.kind), inspector_selected_index))
@@ -1632,7 +2140,7 @@ inspector_draw :: proc() {
 				gui_section_end(true)
 			}
 
-			if gui_section_begin(orui.to_id(inspector_id, 22), "material", &inspector_material_open, inspector_has_selection) {
+			if gui_section_begin(orui.to_id(inspector_id, 22), "material", &inspector_material_open, inspector_has_object_selection()) {
 				entry := inspector_selected_entry()
 				if entry != nil {
 					selected_object := inspector_object_at(entry.kind, inspector_selected_index)
@@ -1671,7 +2179,7 @@ inspector_draw :: proc() {
 // kind and index and are rebound after the new module loads. texture
 // pixels are decoded again from the saved paths on restore.
 
-EDITOR_SNAPSHOT_VERSION :: 4
+EDITOR_SNAPSHOT_VERSION :: 5
 
 Editor_Snapshot_Entry :: struct {
 	has_record:           bool,
@@ -1747,6 +2255,8 @@ Editor_Snapshot :: struct {
 	has_selection:    bool,
 	selected_kind:    Inspector_Kind,
 	selected_index:   int,
+	selected_is_light: bool,
+	selected_light_index: int,
 	mode:             Gizmo_Mode,
 	local_axes:       bool,
 	collapsed:        bool,
@@ -1821,6 +2331,8 @@ save_editor_snapshot :: proc(snapshot: ^Editor_Snapshot) {
 	snapshot.has_selection = inspector_has_selection
 	snapshot.selected_kind = inspector_selected_kind
 	snapshot.selected_index = inspector_selected_index
+	snapshot.selected_is_light = inspector_selected_is_light
+	snapshot.selected_light_index = inspector_selected_light_index
 	snapshot.mode = inspector_mode
 	snapshot.local_axes = inspector_local_axes
 	snapshot.collapsed = inspector_collapsed
@@ -2136,7 +2648,16 @@ restore_editor_snapshot :: proc(snapshot: ^Editor_Snapshot) {
 		inspector_expanded_height = snapshot.expanded_height
 	}
 
-	if snapshot.has_selection {
+	if snapshot.has_selection && snapshot.selected_is_light {
+		// the draft list syncs from the new live list here. a saved
+		// light index outside it clears the selection, like objects.
+		if inspector_draft_light_at(snapshot.selected_light_index) != nil {
+			inspector_select_light(snapshot.selected_light_index)
+		} else {
+			inspector_clear_selection()
+			scene_log(.WARNING, "editor snapshot: saved light selection no longer exists")
+		}
+	} else if snapshot.has_selection {
 		if inspector_object_at(snapshot.selected_kind, snapshot.selected_index) != nil {
 			inspector_select(snapshot.selected_kind, snapshot.selected_index)
 		} else {
