@@ -458,3 +458,75 @@ test_cone_checker_projection_uv :: proc(t: ^testing.T) {
 		expect_uv(t, hit.uv, 0.5, 0.5, "cone cap center keeps flat disc uv")
 	}
 }
+
+// two front directional sources add diffuse and specular. a back
+// source adds nothing. zero sources leave only the ambient term.
+@(test)
+test_two_light_shading :: proc(t: ^testing.T) {
+	game.init_scene_objects()
+	saved_lights := game.lights
+	saved_count := game.light_count
+
+	game.init_color_tables()
+	game.compile_scene()
+	game.compile_ambient_cube()
+
+	// the point on the top of the first sphere. its normal is +z.
+	// rotation {0, 0, 0} makes a directional source point to +z too.
+	isc := game.Intersection {
+		origin = {0, 0, 5},
+		dir    = {0, 0, -1},
+		normal = {0, 0, 1},
+		dist   = 4.16,
+	}
+	mat := game.Material{phong_exp = 10, shader = game.Plain_Color_Shader{rl.WHITE}}
+
+	game.lights = {}
+	game.light_count = 0
+	zero_diffuse, zero_specular := game.shade_pixel(isc, mat)
+	testing.expect(t, zero_diffuse.r < 40, "zero sources: diffuse must stay at the ambient term")
+
+	_, one_ok := game.add_light(game.DirectionalLight{{0, 0, 0}, rl.WHITE, 0.6})
+	testing.expect(t, one_ok && game.light_count == 1, "one source: the add must append one source")
+	one_diffuse, one_specular := game.shade_pixel(isc, mat)
+	testing.expectf(t, one_diffuse.r > zero_diffuse.r, "one source: diffuse must rise, got %v after %v", one_diffuse, zero_diffuse)
+	testing.expectf(t, one_specular.r > zero_specular.r, "one source: specular must rise, got %v after %v", one_specular, zero_specular)
+
+	_, two_ok := game.add_light(game.DirectionalLight{{0, 0, 0}, rl.WHITE, 0.6})
+	testing.expect(t, two_ok && game.light_count == 2, "two sources: the add must append a second source")
+	two_diffuse, two_specular := game.shade_pixel(isc, mat)
+	testing.expectf(t, two_diffuse.r > one_diffuse.r, "two sources: diffuse must add up, got %v after %v", two_diffuse, one_diffuse)
+	testing.expectf(t, two_specular.r > one_specular.r, "two sources: specular must add up, got %v after %v", two_specular, one_specular)
+
+	// rotation {180, 0, 0} points the source to -z, away from the normal.
+	_, back_ok := game.add_light(game.DirectionalLight{{180, 0, 0}, rl.WHITE, 0.6})
+	testing.expect(t, back_ok && game.light_count == 3, "back source: the add must append a third source")
+	back_diffuse, back_specular := game.shade_pixel(isc, mat)
+	testing.expect(t, back_diffuse == two_diffuse, "back source: diffuse must not change")
+	testing.expect(t, back_specular == two_specular, "back source: specular must not change")
+
+	testing.expect(t, game.delete_light(2), "delete: the back source must go")
+	testing.expect(t, game.light_count == 2, "delete: the count must drop by one")
+	testing.expect(t, !game.delete_light(2), "delete: an out of range index must fail")
+	testing.expect(t, !game.delete_light(-1), "delete: a negative index must fail")
+
+	for game.light_count < game.SCENE_MAX_PER_KIND {
+		_, filled_ok := game.add_light(game.DirectionalLight{{0, 0, 0}, rl.WHITE, 0.6})
+		testing.expect(t, filled_ok, "limit: adds under the limit must pass")
+	}
+	_, over_ok := game.add_light(game.DirectionalLight{{0, 0, 0}, rl.WHITE, 0.6})
+	testing.expect(t, !over_ok, "limit: an add over the limit must fail")
+	testing.expect(t, game.light_count == game.SCENE_MAX_PER_KIND, "limit: the count must stay at the limit")
+
+	// the default scene keeps its one source with its old values.
+	game.lights = saved_lights
+	game.light_count = saved_count
+	testing.expect(t, game.light_count == 1, "default scene: one source must stay live")
+	default_light, is_directional := game.lights[0].(game.DirectionalLight)
+	testing.expect(t, is_directional, "default scene: the source must stay directional")
+	testing.expect(t, default_light.rotation == rl.Vector3{0, 46, 145}, "default scene: the rotation must not change")
+	testing.expect(t, default_light.col == rl.WHITE, "default scene: the color must not change")
+	testing.expect(t, default_light.intensity == 0.6, "default scene: the intensity must not change")
+	game.compile_ambient_cube()
+	game.clear_scene_log()
+}

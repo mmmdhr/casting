@@ -319,7 +319,10 @@ cone_count: int
 cubes: [SCENE_MAX_PER_KIND]Cube
 cube_count: int
 
-lights := [?]Light{DirectionalLight{{0, 46, 145}, rl.WHITE, 0.6}}
+// only the first light_count entries of lights are live sources.
+// init_scene_objects writes the default source of the first scene.
+lights: [SCENE_MAX_PER_KIND]Light
+light_count: int
 
 surfaces: [SCENE_MAX_PER_KIND]Surface
 surface_count: int
@@ -393,6 +396,9 @@ init_scene_objects :: proc() {
 		{},
 	}
 	surface_count = 1
+
+	lights[0] = DirectionalLight{{0, 46, 145}, rl.WHITE, 0.6}
+	light_count = 1
 
 	scene_initialized = true
 }

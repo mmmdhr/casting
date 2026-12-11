@@ -1,5 +1,6 @@
 package game
 
+import "core:fmt"
 import m "core:math"
 import l "core:math/linalg"
 import rl "vendor:raylib"
@@ -19,6 +20,39 @@ DirectionalLight :: struct {
 Light :: union {
 	PointLight,
 	DirectionalLight,
+}
+
+// append one live source. the caller must not run this while a render
+// job reads the scene. the gui apply path writes drafts only while idle.
+add_light :: proc(light: Light) -> (index: int, ok: bool) {
+	if light_count >= SCENE_MAX_PER_KIND {
+		scene_log(
+			.WARNING,
+			fmt.tprintf("light limit reached: %d sources", SCENE_MAX_PER_KIND),
+		)
+		return
+	}
+
+	index = light_count
+	lights[index] = light
+	light_count += 1
+	ok = true
+	return
+}
+
+// remove one live source. later sources move down one index.
+// the caller must not run this while a render job reads the scene.
+delete_light :: proc(index: int) -> bool {
+	if index < 0 || index >= light_count {
+		return false
+	}
+
+	for move_index in index + 1 ..< light_count {
+		lights[move_index - 1] = lights[move_index]
+	}
+	lights[light_count - 1] = {}
+	light_count -= 1
+	return true
 }
 
 shade_color :: proc(mat, light: rl.Color, intensity: f32) -> rl.Color {
@@ -205,7 +239,7 @@ compile_ambient_cube :: proc() {
 
 	normal := l.normalize(floor.dir)
 	incident := ambient_color(normal)
-	for light in lights {
+	for light in lights[:light_count] {
 		if sun, ok := light.(DirectionalLight); ok {
 			cosine := max(0, l.dot(normal, euler_to_direction(sun.rotation)))
 			incident += linear_rgb(sun.col) * (sun.intensity * cosine / m.PI)
@@ -237,7 +271,7 @@ shade_pixel :: proc(isc: Intersection, mat: Material) -> (diffuse, specular: rl.
 		255,
 	}
 
-	for light in lights {
+	for light in lights[:light_count] {
 		specular_intensity, diffuse_intensity := calculate_light_intensity(isc, mat, light)
 		lightcol := get_light_col(light)
 		illumination += linear_rgb(lightcol) * diffuse_intensity
