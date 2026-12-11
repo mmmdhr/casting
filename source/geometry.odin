@@ -101,6 +101,52 @@ world_to_local_vector :: proc(rotation_degrees, vector: rl.Vector3) -> rl.Vector
 	return l.matrix_mul_vector(l.transpose(rotation_mat), vector)
 }
 
+// the overlapping two-hemisphere projection of a unit normal.
+orthographic_uv :: proc(normal: rl.Vector3) -> rl.Vector2 {
+	return rl.Vector2{0.5 + normal.y * 0.5, 0.5 - normal.z * 0.5}
+}
+
+// a checkerboard material picks its own unwrap on a sphere.
+// other shaders keep the sphere object projection.
+sphere_uv_projection_for :: proc(sphere: Sphere) -> Sphere_UV_Projection {
+	result := sphere.uv_projection
+
+	#partial switch shader in sphere.mat.shader {
+	case Checkerboard_Shader:
+		result = shader.projection
+	}
+
+	return result
+}
+
+// a checkerboard material picks its own unwrap on a cone side.
+// other shaders keep the azimuth and height unwrap.
+// the cap keeps the flat disc uv for both projections.
+cone_side_uv :: proc(
+	point, normal: rl.Vector3,
+	height: f32,
+	projection: Sphere_UV_Projection,
+) -> rl.Vector2 {
+	result := rl.Vector2{0.5 + m.atan2(point.y, point.x) / (2 * m.PI), point.z / height}
+
+	if projection == .ORTHOGRAPHIC {
+		result = orthographic_uv(normal)
+	}
+
+	return result
+}
+
+cone_uv_projection_for :: proc(cone: Cone) -> Sphere_UV_Projection {
+	result := Sphere_UV_Projection.EQUIRECTANGULAR
+
+	#partial switch shader in cone.mat.shader {
+	case Checkerboard_Shader:
+		result = shader.projection
+	}
+
+	return result
+}
+
 equirectangular_uv :: proc(direction: rl.Vector3) -> rl.Vector2 {
 	normal := l.normalize(direction)
 	return rl.Vector2 {
@@ -200,14 +246,15 @@ ray_intersects_sphere :: proc(sphere: Sphere, origin, dir: rl.Vector3) -> Inters
 		if distance >= 0 {
 			normal := l.normalize((origin + dir * distance) - sphere)
 			local_normal := l.matrix_mul_vector(l.transpose(sphere.rotation_matrix), normal)
+			projection := sphere_uv_projection_for(sphere)
 			uv: rl.Vector2
-			switch sphere.uv_projection {
+			switch projection {
 			case .ORTHOGRAPHIC:
-				uv = rl.Vector2{0.5 + local_normal.y * 0.5, 0.5 - local_normal.z * 0.5}
+				uv = orthographic_uv(local_normal)
 			case .EQUIRECTANGULAR:
 				uv = equirectangular_uv(local_normal)
 			}
-			local_tangent, local_bitangent := sphere_uv_basis(local_normal, sphere.uv_projection)
+			local_tangent, local_bitangent := sphere_uv_basis(local_normal, projection)
 			tangent := l.matrix_mul_vector(sphere.rotation_matrix, local_tangent)
 			bitangent := l.matrix_mul_vector(sphere.rotation_matrix, local_bitangent)
 			result = Intersection{origin, dir, normal, uv, distance, tangent, bitangent}
@@ -367,10 +414,7 @@ ray_intersects_cone :: proc(cone: Cone, origin, dir: rl.Vector3) -> Intersection
 		} else {
 			local_bitangent = l.normalize(l.cross(local_normal, local_tangent))
 		}
-		uv = rl.Vector2 {
-			0.5 + m.atan2(local_point.y, local_point.x) / (2 * m.PI),
-			local_point.z / cone.height,
-		}
+		uv = cone_side_uv(local_point, local_normal, cone.height, cone_uv_projection_for(cone))
 	}
 
 	if local_dir.z != 0 {

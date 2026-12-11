@@ -352,7 +352,7 @@ init_scene_objects :: proc() {
 
 	cones[0] = {
 		{0, -2, -1.22},
-		{phong_exp = 60, reflectivity = 0, shader = Checkerboard_Shader{rl.ORANGE, rl.BROWN, 6, {0, 0}}},
+		{phong_exp = 60, reflectivity = 0, shader = Checkerboard_Shader{rl.ORANGE, rl.BROWN, 6, {0, 0}, .EQUIRECTANGULAR, {1, 1}}},
 		0.7,
 		1.5,
 		{8, -12, 0},
@@ -365,7 +365,7 @@ init_scene_objects :: proc() {
 		{
 			phong_exp = 60,
 			reflectivity = 0,
-			shader = Checkerboard_Shader{rl.GREEN, rl.DARKGREEN, 4, {0, 0}},
+			shader = Checkerboard_Shader{rl.GREEN, rl.DARKGREEN, 4, {0, 0}, .ORTHOGRAPHIC, {1, 1}},
 		},
 		{1.4, 1.4, 1.4},
 		{-6, 9, -10},

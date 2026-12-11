@@ -292,3 +292,119 @@ test_checkerboard_uv_offset :: proc(t: ^testing.T) {
 	negative := make_mat(col1, col2, {-0.25, 0})
 	testing.expect(t, game.material_color(negative, rl.Vector2{0.125, 0.125}) == col2, "negative offset x one cell: cell (-1, 0) must be the second color")
 }
+
+expect_uv :: proc(t: ^testing.T, uv: rl.Vector2, x, y: f32, label: string) {
+	testing.expectf(t, abs(uv.x - x) < 1e-5 && abs(uv.y - y) < 1e-5, "%s: expected uv (%v, %v), got %v", label, x, y, uv)
+}
+
+checker_mat :: proc(projection: game.Sphere_UV_Projection, scale: rl.Vector2) -> game.Material {
+	return game.Material {
+		shader = game.Checkerboard_Shader {
+			col1 = rl.Color{255, 0, 0, 255},
+			col2 = rl.Color{0, 0, 255, 255},
+			size = 4,
+			projection = projection,
+			uv_scale = scale,
+		},
+	}
+}
+
+// per-axis uv scale stretches the cells on that axis only.
+// a zero axis keeps scale 1, so an old literal without uv_scale
+// samples as before the scale existed.
+@(test)
+test_checkerboard_uv_scale :: proc(t: ^testing.T) {
+	col1 := rl.Color{255, 0, 0, 255}
+	col2 := rl.Color{0, 0, 255, 255}
+
+	scale_x := checker_mat(.ORTHOGRAPHIC, {2, 1})
+	testing.expect(t, game.material_color(scale_x, rl.Vector2{0.0625, 0.125}) == col1, "scale x 2: still cell (0, 0)")
+	testing.expect(t, game.material_color(scale_x, rl.Vector2{0.125, 0.125}) == col2, "scale x 2: boundary moves to uv x 0.125")
+
+	scale_y := checker_mat(.ORTHOGRAPHIC, {1, 2})
+	testing.expect(t, game.material_color(scale_y, rl.Vector2{0.125, 0.0625}) == col1, "scale y 2: still cell (0, 0)")
+	testing.expect(t, game.material_color(scale_y, rl.Vector2{0.125, 0.125}) == col2, "scale y 2: boundary moves to uv y 0.125")
+
+	zero_scale := checker_mat(.ORTHOGRAPHIC, {0, 0})
+	testing.expect(t, game.material_color(zero_scale, rl.Vector2{0.125, 0.125}) == col1, "zero scale keeps 1: cell (0, 0)")
+	testing.expect(t, game.material_color(zero_scale, rl.Vector2{0.375, 0.125}) == col2, "zero scale keeps 1: cell (1, 0)")
+
+	half_x := checker_mat(.ORTHOGRAPHIC, {0.5, 1})
+	testing.expect(t, game.material_color(half_x, rl.Vector2{0.375, 0.125}) == col1, "scale x 0.5: still cell (0, 0)")
+}
+
+// a checkerboard material picks its own sphere unwrap. a texture
+// sphere keeps the object unwrap. identity rotation keeps the
+// local normal equal to the world normal.
+@(test)
+test_sphere_checker_projection_uv :: proc(t: ^testing.T) {
+	make_sphere :: proc(mat: game.Material, projection: game.Sphere_UV_Projection) -> game.Sphere {
+		sphere := game.Sphere{}
+		sphere.mat = mat
+		sphere.radius = 1
+		sphere.uv_projection = projection
+		sphere.rotation_matrix = game.euler_rotation_matrix({0, 0, 0})
+		return sphere
+	}
+
+	ortho_sphere := make_sphere(checker_mat(.ORTHOGRAPHIC, {1, 1}), .EQUIRECTANGULAR)
+	hit := game.ray_intersects_sphere(ortho_sphere, {0, 5, 0}, {0, -1, 0})
+	expect_uv(t, hit.uv, 1, 0.5, "sphere equator +y orthographic")
+
+	hit = game.ray_intersects_sphere(ortho_sphere, {0, 0, 5}, {0, 0, -1})
+	expect_uv(t, hit.uv, 0.5, 0, "sphere pole +z orthographic")
+
+	hit = game.ray_intersects_sphere(ortho_sphere, {-5, 0, 0}, {1, 0, 0})
+	expect_uv(t, hit.uv, 0.5, 0.5, "sphere equator -x orthographic")
+
+	equirect_sphere := make_sphere(checker_mat(.EQUIRECTANGULAR, {1, 1}), .ORTHOGRAPHIC)
+	hit = game.ray_intersects_sphere(equirect_sphere, {0, 5, 0}, {0, -1, 0})
+	expect_uv(t, hit.uv, 0.75, 0.5, "sphere equator +y equirectangular")
+
+	hit = game.ray_intersects_sphere(equirect_sphere, {0, 0, 5}, {0, 0, -1})
+	expect_uv(t, hit.uv, 0.5, 0, "sphere pole +z equirectangular")
+
+	hit = game.ray_intersects_sphere(equirect_sphere, {-5, 0, 0}, {1, 0, 0})
+	expect_uv(t, hit.uv, 1, 0.5, "sphere equator -x equirectangular")
+
+	texture_sphere := make_sphere(game.Material{shader = game.Texture_Shader{}}, .EQUIRECTANGULAR)
+	hit = game.ray_intersects_sphere(texture_sphere, {0, 5, 0}, {0, -1, 0})
+	expect_uv(t, hit.uv, 0.75, 0.5, "texture sphere keeps object equirectangular")
+}
+
+// a checkerboard material picks its own cone side unwrap.
+// the cap keeps the flat disc uv for both projections.
+@(test)
+test_cone_checker_projection_uv :: proc(t: ^testing.T) {
+	make_cone :: proc(mat: game.Material) -> game.Cone {
+		cone := game.Cone{}
+		cone.mat = mat
+		cone.radius = 1
+		cone.height = 2
+		cone.rotation_matrix = game.euler_rotation_matrix({0, 0, 0})
+		return cone
+	}
+
+	// side point at height 1 has radius 0.5. azimuth pi gives u 1.
+	equirect_cone := make_cone(checker_mat(.EQUIRECTANGULAR, {1, 1}))
+	hit := game.ray_intersects_cone(equirect_cone, {-5, 0, 1}, {1, 0, 0})
+	expect_uv(t, hit.uv, 1, 0.5, "cone side azimuth height equirectangular")
+
+	hit = game.ray_intersects_cone(equirect_cone, {-5, 0, 0}, {1, 0, 0})
+	expect_uv(t, hit.uv, 1, 0, "cone base side equirectangular")
+
+	// the side normal at azimuth pi is normalize(-1, 0, slope squared).
+	ortho_cone := make_cone(checker_mat(.ORTHOGRAPHIC, {1, 1}))
+	hit = game.ray_intersects_cone(ortho_cone, {-5, 0, 1}, {1, 0, 0})
+	expect_uv(t, hit.uv, 0.5, 0.2763932, "cone side normal orthographic")
+
+	plain_cone := make_cone(game.Material{shader = game.Plain_Color_Shader{rl.RED}})
+	hit = game.ray_intersects_cone(plain_cone, {-5, 0, 1}, {1, 0, 0})
+	expect_uv(t, hit.uv, 1, 0.5, "plain cone keeps azimuth height")
+
+	cones_to_check := [2]game.Cone{equirect_cone, ortho_cone}
+	for cone in cones_to_check {
+		hit = game.ray_intersects_cone(cone, {0, 0, -5}, {0, 0, 1})
+		expect_uv(t, hit.uv, 0.5, 0.5, "cone cap center keeps flat disc uv")
+	}
+}

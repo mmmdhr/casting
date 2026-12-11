@@ -17,7 +17,24 @@ Plain_Color_Shader :: struct {
 Checkerboard_Shader :: struct {
 	col1, col2: rl.Color,
 	size:       f32, // cells per UV unit
-	uv_offset:  rl.Vector2, // added to uv before the size scale
+	uv_offset:  rl.Vector2, // added to scaled uv before the size scale
+	projection: Sphere_UV_Projection, // unwrap choice for sphere and cone side uv
+	uv_scale:   rl.Vector2, // per-axis uv scale. a zero axis keeps 1 for old literals.
+}
+
+// the effective checker uv scale. a zero axis comes from an old literal
+// that omits uv_scale, so it keeps the old scale of 1 on that axis.
+checker_uv_scale :: proc(shader: Checkerboard_Shader) -> rl.Vector2 {
+	result := shader.uv_scale
+
+	if result.x == 0 {
+		result.x = 1
+	}
+	if result.y == 0 {
+		result.y = 1
+	}
+
+	return result
 }
 
 // zero value keeps the old nearest-neighbor behavior.
@@ -54,7 +71,7 @@ material_color :: proc(mat: Material, uv: rl.Vector2) -> rl.Color {
 	case Plain_Color_Shader:
 		result = shader.color
 	case Checkerboard_Shader:
-		shifted := (uv + shader.uv_offset) * shader.size
+		shifted := (uv * checker_uv_scale(shader) + shader.uv_offset) * shader.size
 		u_cell := int(m.floor(shifted.x))
 		v_cell := int(m.floor(shifted.y))
 		if ((u_cell + v_cell) & 1) == 0 {

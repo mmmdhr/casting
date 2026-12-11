@@ -370,7 +370,7 @@ inspector_add_object :: proc(kind: Inspector_Kind) -> (object_index: int, ok: bo
 		value.x, value.y, value.z = position.x, position.y, position.z
 		value.mat = {
 			phong_exp = 60,
-			shader    = Checkerboard_Shader{rl.ORANGE, rl.BROWN, 6, {0, 0}},
+			shader    = Checkerboard_Shader{rl.ORANGE, rl.BROWN, 6, {0, 0}, .EQUIRECTANGULAR, {1, 1}},
 		}
 		value.radius = 0.7
 		value.height = 1.5
@@ -1671,7 +1671,7 @@ inspector_draw :: proc() {
 // kind and index and are rebound after the new module loads. texture
 // pixels are decoded again from the saved paths on restore.
 
-EDITOR_SNAPSHOT_VERSION :: 3
+EDITOR_SNAPSHOT_VERSION :: 4
 
 Editor_Snapshot_Entry :: struct {
 	has_record:           bool,
@@ -1712,6 +1712,9 @@ Editor_Snapshot_Slot :: struct {
 	checkerboard_size:               f32,
 	checkerboard_uv_offset_x:        f32,
 	checkerboard_uv_offset_y:        f32,
+	checkerboard_projection:         Sphere_UV_Projection,
+	checkerboard_uv_scale_x:         f32,
+	checkerboard_uv_scale_y:         f32,
 	texture_coordinate_scale_x:      f32,
 	texture_coordinate_scale_y:      f32,
 	texture_filter:                  Texture_Filter,
@@ -1898,6 +1901,9 @@ save_editor_snapshot :: proc(snapshot: ^Editor_Snapshot) {
 		stored.checkerboard_size = draft.checkerboard_size
 		stored.checkerboard_uv_offset_x = draft.checkerboard_uv_offset_x
 		stored.checkerboard_uv_offset_y = draft.checkerboard_uv_offset_y
+		stored.checkerboard_projection = draft.checkerboard_projection
+		stored.checkerboard_uv_scale_x = draft.checkerboard_uv_scale_x
+		stored.checkerboard_uv_scale_y = draft.checkerboard_uv_scale_y
 		stored.texture_coordinate_scale_x = draft.texture_coordinate_scale_x
 		stored.texture_coordinate_scale_y = draft.texture_coordinate_scale_y
 		stored.texture_filter = draft.texture_filter
@@ -2050,6 +2056,9 @@ restore_editor_snapshot :: proc(snapshot: ^Editor_Snapshot) {
 		draft.checkerboard_size = stored.checkerboard_size
 		draft.checkerboard_uv_offset_x = stored.checkerboard_uv_offset_x
 		draft.checkerboard_uv_offset_y = stored.checkerboard_uv_offset_y
+		draft.checkerboard_projection = stored.checkerboard_projection
+		draft.checkerboard_uv_scale_x = stored.checkerboard_uv_scale_x
+		draft.checkerboard_uv_scale_y = stored.checkerboard_uv_scale_y
 		draft.texture_coordinate_scale_x = stored.texture_coordinate_scale_x
 		draft.texture_coordinate_scale_y = stored.texture_coordinate_scale_y
 		draft.texture_filter = stored.texture_filter
