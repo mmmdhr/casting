@@ -1271,7 +1271,8 @@ gui_draw :: proc() {
 
 		if gui_draft_settings.background_mode == .PLAIN_COLOR {
 			material_editor_draw_color_controls(
-				"background",
+				orui.to_id("settings-background-color-label"),
+				"Background color",
 				&gui_background_red,
 				&gui_background_green,
 				&gui_background_blue,
@@ -1288,15 +1289,17 @@ gui_draw :: proc() {
 		// the size text boxes edit only the draft values. the apply button
 		// below is the only path to a real size change, and the change
 		// runs only while no render job is active.
+		gui_label_row(orui.to_id("settings-render-size-label"), "Render size")
+
 		gui_text_input_row(
 			orui.to_id("settings-render-width"),
-			"render width",
+			"W",
 			&gui_render_width_input,
 			&gui_draft_settings.render_width,
 		)
 		gui_text_input_row(
 			orui.to_id("settings-render-height"),
-			"render height",
+			"H",
 			&gui_render_height_input,
 			&gui_draft_settings.render_height,
 		)
@@ -1304,7 +1307,7 @@ gui_draw :: proc() {
 			gui_draft_settings.render_width,
 			gui_draft_settings.render_height,
 		)
-		if gui_button(orui.to_id("settings-apply-size"), "apply render size") {
+		if gui_button(orui.to_id("settings-apply-size"), "apply size") {
 			gui_pending_render_width = effective_width
 			gui_pending_render_height = effective_height
 			gui_draft_settings.render_width = effective_width
@@ -1312,11 +1315,16 @@ gui_draw :: proc() {
 			gui_resize_requested = true
 		}
 
-		gui_float_slider("camera x", &gui_draft_settings.camera_origin.x, -20, 20)
-		gui_float_slider("camera y", &gui_draft_settings.camera_origin.y, -20, 20)
-		gui_float_slider("camera z", &gui_draft_settings.camera_origin.z, -20, 20)
-		gui_float_slider("rotation", &gui_draft_settings.camera_rotation_degrees, -180, 180)
-		gui_float_slider("camera pitch", &gui_draft_settings.camera_pitch_degrees, -89, 89)
+		gui_label_row(orui.to_id("settings-camera-position-label"), "Camera position")
+
+		gui_float_slider("X", &gui_draft_settings.camera_origin.x, -20, 20)
+		gui_float_slider("Y", &gui_draft_settings.camera_origin.y, -20, 20)
+		gui_float_slider("Z", &gui_draft_settings.camera_origin.z, -20, 20)
+
+		gui_label_row(orui.to_id("settings-camera-rotation-label"), "Camera rotation")
+
+		gui_float_slider("yaw", &gui_draft_settings.camera_rotation_degrees, -180, 180)
+		gui_float_slider("pitch", &gui_draft_settings.camera_pitch_degrees, -89, 89)
 		gui_float_slider("fov", &gui_draft_settings.field_of_view_degrees, 20, 120)
 		gui_float_slider("fog", &gui_draft_settings.fog_density, 0, 0.1)
 		gui_float_slider("ambient", &gui_draft_settings.ambient_light_scale, 0, 2)

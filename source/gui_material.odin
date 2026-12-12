@@ -531,8 +531,11 @@ material_editor_slider :: proc(label: string, value: ^f32, low, high: f32) -> bo
 	return value^ != value_before
 }
 
+// the heading names the group once. short labels keep each row in the panel width.
+// slider ids come from the value address. a label change keeps the same control state.
 material_editor_draw_color_controls :: proc(
-	name: string,
+	heading_id: orui.Id,
+	heading: string,
 	red: ^f32,
 	green: ^f32,
 	blue: ^f32,
@@ -540,16 +543,21 @@ material_editor_draw_color_controls :: proc(
 ) -> bool {
 	changed := false
 
-	if material_editor_slider(fmt.tprintf("%s red", name), red, 0, 255) {
+	gui_label_row(heading_id, heading)
+
+	if material_editor_slider("R", red, 0, 255) {
 		changed = true
 	}
-	if material_editor_slider(fmt.tprintf("%s green", name), green, 0, 255) {
+
+	if material_editor_slider("G", green, 0, 255) {
 		changed = true
 	}
-	if material_editor_slider(fmt.tprintf("%s blue", name), blue, 0, 255) {
+
+	if material_editor_slider("B", blue, 0, 255) {
 		changed = true
 	}
-	if material_editor_slider(fmt.tprintf("%s alpha", name), alpha, 0, 255) {
+
+	if material_editor_slider("A", alpha, 0, 255) {
 		changed = true
 	}
 
@@ -884,7 +892,8 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 	switch draft.shader_kind {
 	case .PLAIN_COLOR:
 		if material_editor_draw_color_controls(
-			"plain",
+			orui.to_id(base_id, 55),
+			"Plain color",
 			&draft.plain_red,
 			&draft.plain_green,
 			&draft.plain_blue,
@@ -894,7 +903,8 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 		}
 	case .CHECKERBOARD:
 		if material_editor_draw_color_controls(
-			"first",
+			orui.to_id(base_id, 56),
+			"First color",
 			&draft.checker_first_red,
 			&draft.checker_first_green,
 			&draft.checker_first_blue,
@@ -903,7 +913,8 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 			changed = true
 		}
 		if material_editor_draw_color_controls(
-			"second",
+			orui.to_id(base_id, 57),
+			"Second color",
 			&draft.checker_second_red,
 			&draft.checker_second_green,
 			&draft.checker_second_blue,
@@ -915,21 +926,23 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 		checker_size_low := min(f32(0), draft.checkerboard_size)
 		checker_size_high := max(f32(64), draft.checkerboard_size)
 
-		if material_editor_slider("checker size", &draft.checkerboard_size, checker_size_low, checker_size_high) {
+		if material_editor_slider("size", &draft.checkerboard_size, checker_size_low, checker_size_high) {
 			changed = true
 		}
 
 		checker_offset_x_low := min(f32(-1), draft.checkerboard_uv_offset_x)
 		checker_offset_x_high := max(f32(1), draft.checkerboard_uv_offset_x)
 
-		if material_editor_slider("checker uv offset x", &draft.checkerboard_uv_offset_x, checker_offset_x_low, checker_offset_x_high) {
+		gui_label_row(orui.to_id(base_id, 58), "UV offset")
+
+		if material_editor_slider("X", &draft.checkerboard_uv_offset_x, checker_offset_x_low, checker_offset_x_high) {
 			changed = true
 		}
 
 		checker_offset_y_low := min(f32(-1), draft.checkerboard_uv_offset_y)
 		checker_offset_y_high := max(f32(1), draft.checkerboard_uv_offset_y)
 
-		if material_editor_slider("checker uv offset y", &draft.checkerboard_uv_offset_y, checker_offset_y_low, checker_offset_y_high) {
+		if material_editor_slider("Y", &draft.checkerboard_uv_offset_y, checker_offset_y_low, checker_offset_y_high) {
 			changed = true
 		}
 
@@ -952,14 +965,16 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 		checker_scale_x_low := min(f32(-4), draft.checkerboard_uv_scale_x)
 		checker_scale_x_high := max(f32(4), draft.checkerboard_uv_scale_x)
 
-		if material_editor_slider("checker uv scale x", &draft.checkerboard_uv_scale_x, checker_scale_x_low, checker_scale_x_high) {
+		gui_label_row(orui.to_id(base_id, 59), "UV scale")
+
+		if material_editor_slider("X", &draft.checkerboard_uv_scale_x, checker_scale_x_low, checker_scale_x_high) {
 			changed = true
 		}
 
 		checker_scale_y_low := min(f32(-4), draft.checkerboard_uv_scale_y)
 		checker_scale_y_high := max(f32(4), draft.checkerboard_uv_scale_y)
 
-		if material_editor_slider("checker uv scale y", &draft.checkerboard_uv_scale_y, checker_scale_y_low, checker_scale_y_high) {
+		if material_editor_slider("Y", &draft.checkerboard_uv_scale_y, checker_scale_y_low, checker_scale_y_high) {
 			changed = true
 		}
 	case .TEXTURE:
@@ -992,8 +1007,10 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 		texture_scale_x_low := min(f32(-10), draft.texture_coordinate_scale_x)
 		texture_scale_x_high := max(f32(10), draft.texture_coordinate_scale_x)
 
+		gui_label_row(orui.to_id(base_id, 44), "UV scale")
+
 		if material_editor_slider(
-			"uv scale x",
+			"X",
 			&draft.texture_coordinate_scale_x,
 			texture_scale_x_low,
 			texture_scale_x_high,
@@ -1005,7 +1022,7 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 		texture_scale_y_high := max(f32(10), draft.texture_coordinate_scale_y)
 
 		if material_editor_slider(
-			"uv scale y",
+			"Y",
 			&draft.texture_coordinate_scale_y,
 			texture_scale_y_low,
 			texture_scale_y_high,

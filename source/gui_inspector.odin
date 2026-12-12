@@ -1956,19 +1956,25 @@ inspector_draw :: proc() {
 					if inspector_light_controls_visible(light_index) {
 						switch &source in draft.light {
 						case DirectionalLight:
-							gui_float_slider("light rot x", &source.rotation.x, -180, 180)
-							gui_float_slider("light rot y", &source.rotation.y, -180, 180)
-							gui_float_slider("light rot z", &source.rotation.z, -180, 180)
-							gui_float_slider("light intensity", &source.intensity, 0, 5)
+							gui_label_row(orui.to_id(inspector_id, 700 + light_index * 10), "Rotation")
+
+							gui_float_slider("X", &source.rotation.x, -180, 180)
+							gui_float_slider("Y", &source.rotation.y, -180, 180)
+							gui_float_slider("Z", &source.rotation.z, -180, 180)
+							gui_float_slider("intensity", &source.intensity, 0, 5)
 						case PointLight:
-							gui_float_slider("light pos x", &source.x, -20, 20)
-							gui_float_slider("light pos y", &source.y, -20, 20)
-							gui_float_slider("light pos z", &source.z, -20, 20)
-							gui_float_slider("light intensity", &source.intensity, 0, 500)
+							gui_label_row(orui.to_id(inspector_id, 700 + light_index * 10), "Position")
+
+							gui_float_slider("X", &source.x, -20, 20)
+							gui_float_slider("Y", &source.y, -20, 20)
+							gui_float_slider("Z", &source.z, -20, 20)
+							gui_float_slider("intensity", &source.intensity, 0, 500)
 						}
-						gui_float_slider("light red", &draft.red, 0, 255)
-						gui_float_slider("light green", &draft.green, 0, 255)
-						gui_float_slider("light blue", &draft.blue, 0, 255)
+						gui_label_row(orui.to_id(inspector_id, 701 + light_index * 10), "Color")
+
+						gui_float_slider("R", &draft.red, 0, 255)
+						gui_float_slider("G", &draft.green, 0, 255)
+						gui_float_slider("B", &draft.blue, 0, 255)
 
 						if gui_button(orui.to_id(inspector_id, 301 + light_index * 10), "delete light") {
 							inspector_delete_draft_light(light_index)
@@ -2007,13 +2013,15 @@ inspector_draw :: proc() {
 					if entry.kind == .TRIANGLE {
 						centroid_before := entry.position
 						centroid_changed := false
-						if inspector_float_row("center x", &entry.position.x, -100, 100) {
+						gui_label_row(orui.to_id(inspector_id, 320), "Center")
+
+						if inspector_float_row("X", &entry.position.x, -100, 100) {
 							centroid_changed = true
 						}
-						if inspector_float_row("center y", &entry.position.y, -100, 100) {
+						if inspector_float_row("Y", &entry.position.y, -100, 100) {
 							centroid_changed = true
 						}
-						if inspector_float_row("center z", &entry.position.z, -100, 100) {
+						if inspector_float_row("Z", &entry.position.z, -100, 100) {
 							centroid_changed = true
 						}
 						if centroid_changed {
@@ -2025,38 +2033,44 @@ inspector_draw :: proc() {
 							entry.has_pending = true
 						}
 					} else {
-						if inspector_float_row("position x", &entry.position.x, -100, 100) {
+						gui_label_row(orui.to_id(inspector_id, 321), "Position")
+
+						if inspector_float_row("X", &entry.position.x, -100, 100) {
 							entry.has_pending = true
 						}
-						if inspector_float_row("position y", &entry.position.y, -100, 100) {
+						if inspector_float_row("Y", &entry.position.y, -100, 100) {
 							entry.has_pending = true
 						}
-						if inspector_float_row("position z", &entry.position.z, -100, 100) {
+						if inspector_float_row("Z", &entry.position.z, -100, 100) {
 							entry.has_pending = true
 						}
 					}
 
 					switch entry.kind {
 					case .SPHERE, .CUBE, .CONE:
-						if inspector_float_row("rotation x", &entry.rotation_degrees.x, -360, 360) {
+						gui_label_row(orui.to_id(inspector_id, 322), "Rotation")
+
+						if inspector_float_row("X", &entry.rotation_degrees.x, -360, 360) {
 							entry.has_pending = true
 						}
-						if inspector_float_row("rotation y", &entry.rotation_degrees.y, -360, 360) {
+						if inspector_float_row("Y", &entry.rotation_degrees.y, -360, 360) {
 							entry.has_pending = true
 						}
-						if inspector_float_row("rotation z", &entry.rotation_degrees.z, -360, 360) {
+						if inspector_float_row("Z", &entry.rotation_degrees.z, -360, 360) {
 							entry.has_pending = true
 						}
 					case .SURFACE:
 						previous_direction := entry.surface_direction
 						direction_changed := false
-						if inspector_float_row("direction x", &entry.surface_direction.x, -2, 2) {
+						gui_label_row(orui.to_id(inspector_id, 323), "Direction")
+
+						if inspector_float_row("X", &entry.surface_direction.x, -2, 2) {
 							direction_changed = true
 						}
-						if inspector_float_row("direction y", &entry.surface_direction.y, -2, 2) {
+						if inspector_float_row("Y", &entry.surface_direction.y, -2, 2) {
 							direction_changed = true
 						}
-						if inspector_float_row("direction z", &entry.surface_direction.z, -2, 2) {
+						if inspector_float_row("Z", &entry.surface_direction.z, -2, 2) {
 							direction_changed = true
 						}
 						if direction_changed {
@@ -2103,24 +2117,31 @@ inspector_draw :: proc() {
 							entry.has_pending = true
 						}
 					case .CUBE:
-						if inspector_float_row("size x", &entry.cube_size.x, 0.01, 100) {
+						gui_label_row(orui.to_id(inspector_id, 324), "Size")
+
+						if inspector_float_row("X", &entry.cube_size.x, 0.01, 100) {
 							entry.has_pending = true
 						}
-						if inspector_float_row("size y", &entry.cube_size.y, 0.01, 100) {
+						if inspector_float_row("Y", &entry.cube_size.y, 0.01, 100) {
 							entry.has_pending = true
 						}
-						if inspector_float_row("size z", &entry.cube_size.z, 0.01, 100) {
+						if inspector_float_row("Z", &entry.cube_size.z, 0.01, 100) {
 							entry.has_pending = true
 						}
 					case .TRIANGLE:
 						for vertex_index in 0 ..< 3 {
-							if inspector_float_row(fmt.tprintf("vertex %d x", vertex_index), &entry.triangle_positions[vertex_index].x, -100, 100) {
+							gui_label_row(
+								orui.to_id(inspector_id, 325 + vertex_index),
+								fmt.tprintf("Vertex %d", vertex_index),
+							)
+
+							if inspector_float_row("X", &entry.triangle_positions[vertex_index].x, -100, 100) {
 								entry.has_pending = true
 							}
-							if inspector_float_row(fmt.tprintf("vertex %d y", vertex_index), &entry.triangle_positions[vertex_index].y, -100, 100) {
+							if inspector_float_row("Y", &entry.triangle_positions[vertex_index].y, -100, 100) {
 								entry.has_pending = true
 							}
-							if inspector_float_row(fmt.tprintf("vertex %d z", vertex_index), &entry.triangle_positions[vertex_index].z, -100, 100) {
+							if inspector_float_row("Z", &entry.triangle_positions[vertex_index].z, -100, 100) {
 								entry.has_pending = true
 							}
 						}
