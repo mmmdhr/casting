@@ -122,6 +122,24 @@ inspector_kind_name :: proc(kind: Inspector_Kind) -> string {
 	return "object"
 }
 
+// capitalized kind names for interface labels. the log form above stays
+// lowercase, because log messages are not interface text.
+inspector_kind_display_name :: proc(kind: Inspector_Kind) -> string {
+	switch kind {
+	case .SPHERE:
+		return "Sphere"
+	case .CUBE:
+		return "Cube"
+	case .CONE:
+		return "Cone"
+	case .TRIANGLE:
+		return "Triangle"
+	case .SURFACE:
+		return "Surface"
+	}
+	return "Object"
+}
+
 inspector_kind_count :: proc(kind: Inspector_Kind) -> int {
 	switch kind {
 	case .SPHERE:
@@ -1812,6 +1830,20 @@ inspector_mode_name :: proc() -> string {
 	return "move"
 }
 
+// capitalized mode names for interface labels. the log form above stays
+// lowercase, because log messages are not interface text.
+inspector_mode_display_name :: proc() -> string {
+	switch inspector_mode {
+	case .TRANSLATE:
+		return "Move"
+	case .ROTATE:
+		return "Rotate"
+	case .SCALE:
+		return "Scale"
+	}
+	return "Move"
+}
+
 // draw the object inspector window. the integrator calls this inside the orui frame in gui_draw.
 inspector_draw :: proc() {
 	if !inspector_lights_draft_ready {
@@ -1836,43 +1868,43 @@ inspector_draw :: proc() {
 	if body_shown {
 		// one exclusive set of three gizmo modes. radios show the active mode.
 		gui_row_begin(orui.to_id(inspector_id, 10))
-		collapse_label := "collapse"
+		collapse_label := "Collapse"
 		if inspector_collapsed {
-			collapse_label = "expand"
+			collapse_label = "Expand"
 		}
 		if gui_button_width(orui.to_id(inspector_id, 11), collapse_label, 68) {
 			inspector_collapsed = !inspector_collapsed
 		}
-		if gui_radio(orui.to_id(inspector_id, 12), "move", inspector_mode == .TRANSLATE) {
+		if gui_radio(orui.to_id(inspector_id, 12), "Move", inspector_mode == .TRANSLATE) {
 			inspector_mode = .TRANSLATE
 		}
-		if gui_radio(orui.to_id(inspector_id, 13), "rotate", inspector_mode == .ROTATE) {
+		if gui_radio(orui.to_id(inspector_id, 13), "Rotate", inspector_mode == .ROTATE) {
 			inspector_mode = .ROTATE
 		}
-		if gui_radio(orui.to_id(inspector_id, 14), "scale", inspector_mode == .SCALE) {
+		if gui_radio(orui.to_id(inspector_id, 14), "Scale", inspector_mode == .SCALE) {
 			inspector_mode = .SCALE
 		}
 		gui_row_end()
 
 		if !inspector_collapsed {
-			gui_label_row(orui.to_id(inspector_id, 15), fmt.tprintf("mode: %s (keys 1, 2, 3)", inspector_mode_name()))
+			gui_label_row(orui.to_id(inspector_id, 15), fmt.tprintf("Mode: %s (keys 1, 2, 3)", inspector_mode_display_name()))
 		}
-		gui_checkbox(orui.to_id(inspector_id, 16), "local axes", &inspector_local_axes)
+		gui_checkbox(orui.to_id(inspector_id, 16), "Local axes", &inspector_local_axes)
 
 		if !inspector_collapsed {
-			if gui_section_begin(orui.to_id(inspector_id, 20), "objects", &inspector_objects_open) {
+			if gui_section_begin(orui.to_id(inspector_id, 20), "Objects", &inspector_objects_open) {
 				for kind in INSPECTOR_KIND_ORDER {
 					for object_index in 0 ..< inspector_kind_count(kind) {
 						entry_index := inspector_entry_index(kind, object_index)
 						entry := &inspector_entries[entry_index]
 						is_selected := inspector_has_object_selection() && inspector_selected_kind == kind && inspector_selected_index == object_index
-						button_label := fmt.tprintf("%s %d", inspector_kind_name(kind), object_index)
+						button_label := fmt.tprintf("%s %d", inspector_kind_display_name(kind), object_index)
 						if is_selected && entry.has_pending {
-							button_label = fmt.tprintf("> %s %d (pending)", inspector_kind_name(kind), object_index)
+							button_label = fmt.tprintf("> %s %d (pending)", inspector_kind_display_name(kind), object_index)
 						} else if is_selected {
-							button_label = fmt.tprintf("> %s %d", inspector_kind_name(kind), object_index)
+							button_label = fmt.tprintf("> %s %d", inspector_kind_display_name(kind), object_index)
 						} else if entry.has_pending {
-							button_label = fmt.tprintf("%s %d (pending)", inspector_kind_name(kind), object_index)
+							button_label = fmt.tprintf("%s %d (pending)", inspector_kind_display_name(kind), object_index)
 						}
 						button_id := orui.to_id(inspector_id, 100 + entry_index)
 						if gui_button(button_id, button_label) {
@@ -1887,30 +1919,30 @@ inspector_draw :: proc() {
 					}
 				}
 
-				gui_label_row(orui.to_id(inspector_id, 260), "add object:")
+				gui_label_row(orui.to_id(inspector_id, 260), "Add object:")
 				gui_row_begin(orui.to_id(inspector_id, 261))
-				if gui_button_width(orui.to_id(inspector_id, 262), "sphere", 80) {
+				if gui_button_width(orui.to_id(inspector_id, 262), "Sphere", 80) {
 					inspector_queue_add(.SPHERE)
 				}
-				if gui_button_width(orui.to_id(inspector_id, 263), "cube", 80) {
+				if gui_button_width(orui.to_id(inspector_id, 263), "Cube", 80) {
 					inspector_queue_add(.CUBE)
 				}
-				if gui_button_width(orui.to_id(inspector_id, 264), "cone", 80) {
+				if gui_button_width(orui.to_id(inspector_id, 264), "Cone", 80) {
 					inspector_queue_add(.CONE)
 				}
 				gui_row_end()
 
 				gui_row_begin(orui.to_id(inspector_id, 265))
-				if gui_button_width(orui.to_id(inspector_id, 266), "triangle", 80) {
+				if gui_button_width(orui.to_id(inspector_id, 266), "Triangle", 80) {
 					inspector_queue_add(.TRIANGLE)
 				}
-				if gui_button_width(orui.to_id(inspector_id, 267), "surface", 80) {
+				if gui_button_width(orui.to_id(inspector_id, 267), "Surface", 80) {
 					inspector_queue_add(.SURFACE)
 				}
 				gui_row_end()
 
 				if inspector_has_object_selection() && inspector_object_at(inspector_selected_kind, inspector_selected_index) != nil {
-					if gui_button(orui.to_id(inspector_id, 268), "delete selected") {
+					if gui_button(orui.to_id(inspector_id, 268), "Delete selected") {
 						inspector_queue_delete_selected()
 					}
 				}
@@ -1920,7 +1952,7 @@ inspector_draw :: proc() {
 				// to the live list while no render job runs.
 				gui_label_row(
 					orui.to_id(inspector_id, 269),
-					fmt.tprintf("lights %d", inspector_draft_light_count),
+					fmt.tprintf("Lights %d", inspector_draft_light_count),
 				)
 				for light_index in 0 ..< inspector_draft_light_count {
 					draft := &inspector_draft_lights[light_index]
@@ -1928,20 +1960,20 @@ inspector_draw :: proc() {
 					// one compact row selects the source, in the same
 					// style as an object row. parameters show only
 					// under the selected row, like object sections.
-					light_type_name := "point"
+					light_type_name := "Point"
 					if _, is_directional := draft.light.(DirectionalLight); is_directional {
-						light_type_name = "directional"
+						light_type_name = "Directional"
 					}
 					light_is_selected := inspector_has_selection && inspector_selected_is_light &&
 						inspector_selected_light_index == light_index
 					light_pending := inspector_light_has_pending(light_index)
-					light_button_label := fmt.tprintf("light %d %s", light_index, light_type_name)
+					light_button_label := fmt.tprintf("Light %d %s", light_index, light_type_name)
 					if light_is_selected && light_pending {
-						light_button_label = fmt.tprintf("> light %d %s (pending)", light_index, light_type_name)
+						light_button_label = fmt.tprintf("> Light %d %s (pending)", light_index, light_type_name)
 					} else if light_is_selected {
-						light_button_label = fmt.tprintf("> light %d %s", light_index, light_type_name)
+						light_button_label = fmt.tprintf("> Light %d %s", light_index, light_type_name)
 					} else if light_pending {
-						light_button_label = fmt.tprintf("light %d %s (pending)", light_index, light_type_name)
+						light_button_label = fmt.tprintf("Light %d %s (pending)", light_index, light_type_name)
 					}
 					light_button_id := orui.to_id(inspector_id, 400 + light_index)
 					if gui_button(light_button_id, light_button_label) {
@@ -1961,14 +1993,14 @@ inspector_draw :: proc() {
 							gui_float_slider("X", &source.rotation.x, -180, 180)
 							gui_float_slider("Y", &source.rotation.y, -180, 180)
 							gui_float_slider("Z", &source.rotation.z, -180, 180)
-							gui_float_slider("intensity", &source.intensity, 0, 5)
+							gui_float_slider("Intensity", &source.intensity, 0, 5)
 						case PointLight:
 							gui_label_row(orui.to_id(inspector_id, 700 + light_index * 10), "Position")
 
 							gui_float_slider("X", &source.x, -20, 20)
 							gui_float_slider("Y", &source.y, -20, 20)
 							gui_float_slider("Z", &source.z, -20, 20)
-							gui_float_slider("intensity", &source.intensity, 0, 500)
+							gui_float_slider("Intensity", &source.intensity, 0, 500)
 						}
 						gui_label_row(orui.to_id(inspector_id, 701 + light_index * 10), "Color")
 
@@ -1976,7 +2008,7 @@ inspector_draw :: proc() {
 						gui_float_slider("G", &draft.green, 0, 255)
 						gui_float_slider("B", &draft.blue, 0, 255)
 
-						if gui_button(orui.to_id(inspector_id, 301 + light_index * 10), "delete light") {
+						if gui_button(orui.to_id(inspector_id, 301 + light_index * 10), "Delete light") {
 							inspector_delete_draft_light(light_index)
 							break
 						}
@@ -1984,31 +2016,31 @@ inspector_draw :: proc() {
 				}
 
 				gui_row_begin(orui.to_id(inspector_id, 270))
-				if gui_button_width(orui.to_id(inspector_id, 271), "add directional", 130) {
+				if gui_button_width(orui.to_id(inspector_id, 271), "Add directional", 130) {
 					inspector_add_draft_light(DirectionalLight{{30, -60, 120}, rl.WHITE, 0.6})
 				}
-				if gui_button_width(orui.to_id(inspector_id, 272), "add point", 130) {
+				if gui_button_width(orui.to_id(inspector_id, 272), "Add point", 130) {
 					inspector_add_draft_light(PointLight{{2, -2, 4}, rl.WHITE, 20})
 				}
 				gui_row_end()
 				gui_section_end(true)
 			}
 
-			if gui_section_begin(orui.to_id(inspector_id, 21), "transform", &inspector_transform_open, inspector_has_selection) {
+			if gui_section_begin(orui.to_id(inspector_id, 21), "Transform", &inspector_transform_open, inspector_has_selection) {
 				if inspector_selected_is_light && inspector_has_selection {
-					gui_label_row(orui.to_id(inspector_id, 31), fmt.tprintf("selected: light %d", inspector_selected_light_index))
+					gui_label_row(orui.to_id(inspector_id, 31), fmt.tprintf("Selected: light %d", inspector_selected_light_index))
 					if inspector_selected_draft_light() != nil {
 						switch selected_light in inspector_selected_draft_light().light {
 						case PointLight:
-							gui_label_row(orui.to_id(inspector_id, 32), "gizmo: move only. use the light sliders for the rest.")
+							gui_label_row(orui.to_id(inspector_id, 32), "Gizmo: move only. use the light sliders for the rest.")
 						case DirectionalLight:
-							gui_label_row(orui.to_id(inspector_id, 32), "gizmo: rotate only, at the origin anchor. it does not move the light.")
+							gui_label_row(orui.to_id(inspector_id, 32), "Gizmo: rotate only, at the origin anchor. it does not move the light.")
 						}
 					}
 				}
 				entry := inspector_selected_entry()
 				if entry != nil {
-					gui_label_row(orui.to_id(inspector_id, 31), fmt.tprintf("selected: %s %d", inspector_kind_name(entry.kind), inspector_selected_index))
+					gui_label_row(orui.to_id(inspector_id, 31), fmt.tprintf("Selected: %s %d", inspector_kind_display_name(entry.kind), inspector_selected_index))
 
 					if entry.kind == .TRIANGLE {
 						centroid_before := entry.position
@@ -2087,21 +2119,21 @@ inspector_draw :: proc() {
 
 					switch entry.kind {
 					case .SPHERE:
-						if inspector_float_row("radius", &entry.sphere_radius, 0.01, 100) {
+						if inspector_float_row("Radius", &entry.sphere_radius, 0.01, 100) {
 							entry.has_pending = true
 						}
 
-						gui_label_row(orui.to_id(inspector_id, 36), "uv projection")
+						gui_label_row(orui.to_id(inspector_id, 36), "UV projection")
 						gui_row_begin(orui.to_id(inspector_id, 37))
 
-						if gui_radio(orui.to_id(inspector_id, 38), "orthographic", entry.sphere_uv_projection == .ORTHOGRAPHIC) {
+						if gui_radio(orui.to_id(inspector_id, 38), "Orthographic", entry.sphere_uv_projection == .ORTHOGRAPHIC) {
 							if entry.sphere_uv_projection != .ORTHOGRAPHIC {
 								entry.sphere_uv_projection = .ORTHOGRAPHIC
 								entry.has_pending = true
 							}
 						}
 
-						if gui_radio(orui.to_id(inspector_id, 39), "equirectangular", entry.sphere_uv_projection == .EQUIRECTANGULAR) {
+						if gui_radio(orui.to_id(inspector_id, 39), "Equirectangular", entry.sphere_uv_projection == .EQUIRECTANGULAR) {
 							if entry.sphere_uv_projection != .EQUIRECTANGULAR {
 								entry.sphere_uv_projection = .EQUIRECTANGULAR
 								entry.has_pending = true
@@ -2110,10 +2142,10 @@ inspector_draw :: proc() {
 
 						gui_row_end()
 					case .CONE:
-						if inspector_float_row("radius", &entry.cone_radius, 0.01, 100) {
+						if inspector_float_row("Radius", &entry.cone_radius, 0.01, 100) {
 							entry.has_pending = true
 						}
-						if inspector_float_row("height", &entry.cone_height, 0.01, 100) {
+						if inspector_float_row("Height", &entry.cone_height, 0.01, 100) {
 							entry.has_pending = true
 						}
 					case .CUBE:
@@ -2150,18 +2182,18 @@ inspector_draw :: proc() {
 					}
 
 					if entry.kind == .SURFACE {
-						gui_label_row(orui.to_id(inspector_id, 34), "gizmo: move and rotate. scale is not available.")
+						gui_label_row(orui.to_id(inspector_id, 34), "Gizmo: move and rotate. scale is not available.")
 					} else {
-						gui_label_row(orui.to_id(inspector_id, 34), "gizmo: move, rotate, and scale.")
+						gui_label_row(orui.to_id(inspector_id, 34), "Gizmo: move, rotate, and scale.")
 					}
 					if inspector_mode == .SCALE && entry.kind == .SURFACE {
-						gui_label_row(orui.to_id(inspector_id, 35), "scale mode has no effect on a surface.")
+						gui_label_row(orui.to_id(inspector_id, 35), "Scale mode has no effect on a surface.")
 					}
 				}
 				gui_section_end(true)
 			}
 
-			if gui_section_begin(orui.to_id(inspector_id, 22), "material", &inspector_material_open, inspector_has_object_selection()) {
+			if gui_section_begin(orui.to_id(inspector_id, 22), "Material", &inspector_material_open, inspector_has_object_selection()) {
 				entry := inspector_selected_entry()
 				if entry != nil {
 					selected_object := inspector_object_at(entry.kind, inspector_selected_index)

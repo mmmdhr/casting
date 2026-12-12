@@ -299,15 +299,15 @@ gui_draw_scene_log :: proc() {
 	if body_shown {
 		gui_row_begin(orui.to_id(window_id, 10))
 
-		gui_label(orui.to_id(window_id, 12), fmt.tprintf("entries: %d", len(scene_log_entries)))
+		gui_label(orui.to_id(window_id, 12), fmt.tprintf("Entries: %d", len(scene_log_entries)))
 
-		if gui_button_width(orui.to_id(window_id, 13), "copy all", 72) {
+		if gui_button_width(orui.to_id(window_id, 13), "Copy all", 72) {
 			scene_log_ensure_text()
 			scene_log_rebuild_text(&scene_log_canonical)
 			rl.SetClipboardText(strings.clone_to_cstring(string(scene_log_canonical.buf[:]), context.temp_allocator))
 		}
 
-		if gui_button_width(orui.to_id(window_id, 14), "clear log", 80) {
+		if gui_button_width(orui.to_id(window_id, 14), "Clear log", 80) {
 			scene_log_clear_entries(text_id)
 		}
 

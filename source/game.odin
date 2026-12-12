@@ -465,7 +465,7 @@ game_update :: proc() {
 game_init_window :: proc() {
 	rl.SetTraceLogLevel(.WARNING)
 	rl.SetConfigFlags({.WINDOW_RESIZABLE, .VSYNC_HINT})
-	rl.InitWindow(WINDOW_WIDTH, WINDOW_HEIGHT, "caster")
+	rl.InitWindow(WINDOW_WIDTH, WINDOW_HEIGHT, "Caster")
 
 	// match the target rate to the monitor refresh rate.
 	// keep the old constant value when the rate is not known.

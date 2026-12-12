@@ -675,7 +675,7 @@ material_editor_clear_normal_map :: proc(slot: ^Material_Editor_Slot) {
 	draft.normal_map_cleared = true
 	draft.normal_map_source_path_length = 0
 
-	material_editor_set_status(slot, false, "normal map cleared")
+	material_editor_set_status(slot, false, "Normal map cleared")
 	scene_log(.INFO, "material editor: normal map cleared")
 }
 
@@ -691,7 +691,7 @@ material_editor_draw_texture_path_controls :: proc(slot: ^Material_Editor_Slot) 
 
 	orui.label(
 		orui.id(base_id, 21),
-		"texture",
+		"Texture",
 		{
 			width = orui.fixed(56),
 			height = orui.fixed(GUI_ROW_HEIGHT),
@@ -717,7 +717,7 @@ material_editor_draw_texture_path_controls :: proc(slot: ^Material_Editor_Slot) 
 		changed = true
 	}
 
-	if gui_button_width(orui.to_id(base_id, 23), "browse", 58) {
+	if gui_button_width(orui.to_id(base_id, 23), "Browse", 58) {
 		if file_picker_open_for(slot.material, draft.texture_path_buffer[:]) {
 			file_picker_close()
 		} else {
@@ -726,7 +726,7 @@ material_editor_draw_texture_path_controls :: proc(slot: ^Material_Editor_Slot) 
 		}
 	}
 
-	if gui_button_width(orui.to_id(base_id, 24), "load", 48) {
+	if gui_button_width(orui.to_id(base_id, 24), "Load", 48) {
 		material_editor_load_texture(slot)
 		changed = true
 	}
@@ -735,7 +735,7 @@ material_editor_draw_texture_path_controls :: proc(slot: ^Material_Editor_Slot) 
 
 	if file_picker_open_for(slot.material, draft.texture_path_buffer[:]) && file_picker_draw() {
 		path_text := string(draft.texture_path_buffer[:draft.texture_path_length])
-		material_editor_set_status(slot, false, fmt.tprintf("selected texture path \"%s\"", path_text))
+		material_editor_set_status(slot, false, fmt.tprintf("Selected texture path \"%s\"", path_text))
 		changed = true
 	}
 
@@ -754,7 +754,7 @@ material_editor_draw_normal_map_controls :: proc(slot: ^Material_Editor_Slot) ->
 
 	orui.label(
 		orui.id(base_id, 31),
-		"normal",
+		"Normal",
 		{
 			width = orui.fixed(56),
 			height = orui.fixed(GUI_ROW_HEIGHT),
@@ -780,7 +780,7 @@ material_editor_draw_normal_map_controls :: proc(slot: ^Material_Editor_Slot) ->
 		changed = true
 	}
 
-	if gui_button_width(orui.to_id(base_id, 33), "browse", 58) {
+	if gui_button_width(orui.to_id(base_id, 33), "Browse", 58) {
 		if file_picker_open_for(slot.material, draft.normal_map_path_buffer[:]) {
 			file_picker_close()
 		} else {
@@ -789,21 +789,21 @@ material_editor_draw_normal_map_controls :: proc(slot: ^Material_Editor_Slot) ->
 		}
 	}
 
-	if gui_button_width(orui.to_id(base_id, 34), "load", 48) {
+	if gui_button_width(orui.to_id(base_id, 34), "Load", 48) {
 		material_editor_load_normal_map(slot)
 		changed = true
 	}
 
 	gui_row_end()
 
-	if gui_button_width(orui.to_id(base_id, 35), "clear normal map", 110) {
+	if gui_button_width(orui.to_id(base_id, 35), "Clear normal map", 110) {
 		material_editor_clear_normal_map(slot)
 		changed = true
 	}
 
 	if file_picker_open_for(slot.material, draft.normal_map_path_buffer[:]) && file_picker_draw() {
 		path_text := string(draft.normal_map_path_buffer[:draft.normal_map_path_length])
-		material_editor_set_status(slot, false, fmt.tprintf("selected normal map path \"%s\"", path_text))
+		material_editor_set_status(slot, false, fmt.tprintf("Selected normal map path \"%s\"", path_text))
 		changed = true
 	}
 
@@ -829,7 +829,7 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 	}
 
 	if selected_material == nil {
-		gui_label_row(gui_next_auto_id("material-none"), "no material")
+		gui_label_row(gui_next_auto_id("material-none"), "No material")
 
 		return
 	}
@@ -859,19 +859,19 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 
 	// one exclusive set of three shader kinds. radios show the active kind.
 	gui_row_begin(orui.to_id(base_id, 1))
-	if gui_radio(orui.to_id(base_id, 2), "plain", draft.shader_kind == .PLAIN_COLOR) {
+	if gui_radio(orui.to_id(base_id, 2), "Plain", draft.shader_kind == .PLAIN_COLOR) {
 		if draft.shader_kind != .PLAIN_COLOR {
 			draft.shader_kind = .PLAIN_COLOR
 			changed = true
 		}
 	}
-	if gui_radio(orui.to_id(base_id, 3), "checker", draft.shader_kind == .CHECKERBOARD) {
+	if gui_radio(orui.to_id(base_id, 3), "Checker", draft.shader_kind == .CHECKERBOARD) {
 		if draft.shader_kind != .CHECKERBOARD {
 			draft.shader_kind = .CHECKERBOARD
 			changed = true
 		}
 	}
-	if gui_radio(orui.to_id(base_id, 4), "texture", draft.shader_kind == .TEXTURE) {
+	if gui_radio(orui.to_id(base_id, 4), "Texture", draft.shader_kind == .TEXTURE) {
 		if draft.shader_kind != .TEXTURE {
 			draft.shader_kind = .TEXTURE
 			changed = true
@@ -882,10 +882,10 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 	gloss_low := min(f32(0), draft.gloss)
 	gloss_high := max(f32(2000), draft.gloss)
 
-	if material_editor_slider("gloss", &draft.gloss, gloss_low, gloss_high) {
+	if material_editor_slider("Gloss", &draft.gloss, gloss_low, gloss_high) {
 		changed = true
 	}
-	if material_editor_slider("reflectivity", &draft.reflectivity, 0, 1) {
+	if material_editor_slider("Reflectivity", &draft.reflectivity, 0, 1) {
 		changed = true
 	}
 
@@ -926,7 +926,7 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 		checker_size_low := min(f32(0), draft.checkerboard_size)
 		checker_size_high := max(f32(64), draft.checkerboard_size)
 
-		if material_editor_slider("size", &draft.checkerboard_size, checker_size_low, checker_size_high) {
+		if material_editor_slider("Size", &draft.checkerboard_size, checker_size_low, checker_size_high) {
 			changed = true
 		}
 
@@ -948,13 +948,13 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 
 		// one exclusive set of two unwraps. radios show the active unwrap.
 		gui_row_begin(orui.to_id(base_id, 52))
-		if gui_radio(orui.to_id(base_id, 53), "orthographic", draft.checkerboard_projection == .ORTHOGRAPHIC) {
+		if gui_radio(orui.to_id(base_id, 53), "Orthographic", draft.checkerboard_projection == .ORTHOGRAPHIC) {
 			if draft.checkerboard_projection != .ORTHOGRAPHIC {
 				draft.checkerboard_projection = .ORTHOGRAPHIC
 				changed = true
 			}
 		}
-		if gui_radio(orui.to_id(base_id, 54), "equirectangular", draft.checkerboard_projection == .EQUIRECTANGULAR) {
+		if gui_radio(orui.to_id(base_id, 54), "Equirectangular", draft.checkerboard_projection == .EQUIRECTANGULAR) {
 			if draft.checkerboard_projection != .EQUIRECTANGULAR {
 				draft.checkerboard_projection = .EQUIRECTANGULAR
 				changed = true
@@ -982,7 +982,7 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 			gui_label_row(
 				orui.to_id(base_id, 40),
 				fmt.tprintf(
-					"loaded texture: %d x %d",
+					"Loaded texture: %d x %d",
 					draft.loaded_texture_width,
 					draft.loaded_texture_height,
 				),
@@ -991,13 +991,13 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 			gui_label_row(
 				orui.to_id(base_id, 40),
 				fmt.tprintf(
-					"current texture: %d x %d",
+					"Current texture: %d x %d",
 					draft.existing_texture_width,
 					draft.existing_texture_height,
 				),
 			)
 		} else {
-			gui_label_row(orui.to_id(base_id, 40), "no texture loaded")
+			gui_label_row(orui.to_id(base_id, 40), "No texture loaded")
 		}
 
 		if material_editor_draw_texture_path_controls(slot) {
@@ -1032,13 +1032,13 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 
 		// one exclusive set of two filters. radios show the active filter.
 		gui_row_begin(orui.to_id(base_id, 41))
-		if gui_radio(orui.to_id(base_id, 42), "nearest", draft.texture_filter == .NEAREST) {
+		if gui_radio(orui.to_id(base_id, 42), "Nearest", draft.texture_filter == .NEAREST) {
 			if draft.texture_filter != .NEAREST {
 				draft.texture_filter = .NEAREST
 				changed = true
 			}
 		}
-		if gui_radio(orui.to_id(base_id, 43), "bilinear", draft.texture_filter == .BILINEAR) {
+		if gui_radio(orui.to_id(base_id, 43), "Bilinear", draft.texture_filter == .BILINEAR) {
 			if draft.texture_filter != .BILINEAR {
 				draft.texture_filter = .BILINEAR
 				changed = true
@@ -1054,7 +1054,7 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 		normal_strength_high := max(f32(5), draft.normal_map_strength)
 
 		if material_editor_slider(
-			"normal strength",
+			"Normal strength",
 			&draft.normal_map_strength,
 			normal_strength_low,
 			normal_strength_high,
@@ -1079,14 +1079,14 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 		status_text := string(draft.status_buffer[:draft.status_length])
 
 		if draft.status_is_error {
-			gui_wrap_label_row(orui.to_id(base_id, 50), fmt.tprintf("error: %s", status_text), GUI_ERROR_TEXT_COL)
+			gui_wrap_label_row(orui.to_id(base_id, 50), fmt.tprintf("Error: %s", status_text), GUI_ERROR_TEXT_COL)
 		} else {
 			gui_wrap_label_row(orui.to_id(base_id, 50), status_text, GUI_TEXT_COL)
 		}
 	}
 
 	if slot.has_pending_changes {
-		gui_label_row(orui.to_id(base_id, 51), "unsaved material changes")
+		gui_label_row(orui.to_id(base_id, 51), "Unsaved material changes")
 	}
 }
 

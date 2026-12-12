@@ -422,7 +422,7 @@ file_picker_refresh :: proc() {
 		}
 
 		resize(&s.entries, FILE_PICKER_MAX_ENTRIES)
-		file_picker_set_status(false, "directory has many entries; showing the first part")
+		file_picker_set_status(false, "Directory has many entries; showing the first part")
 	}
 }
 
@@ -496,22 +496,22 @@ file_picker_builtin_draw :: proc() -> bool {
 
 	panel_id := orui.to_id("file-picker-list")
 
-	gui_label_row(orui.to_id("file-picker-title"), "file picker")
-	gui_wrap_label_row(orui.to_id("file-picker-dir"), fmt.tprintf("directory: %s", s.current_dir), GUI_DIM_TEXT_COL)
+	gui_label_row(orui.to_id("file-picker-title"), "File picker")
+	gui_wrap_label_row(orui.to_id("file-picker-dir"), fmt.tprintf("Directory: %s", s.current_dir), GUI_DIM_TEXT_COL)
 
 	gui_row_begin(orui.to_id("file-picker-actions"))
 
-	if gui_button(orui.to_id("file-picker-up"), "up") {
+	if gui_button(orui.to_id("file-picker-up"), "Up") {
 		file_picker_navigate_to(file_picker_parent_dir(s.current_dir))
 		s.needs_refresh = false
 		file_picker_refresh()
 	}
 
-	if gui_button(orui.to_id("file-picker-refresh"), "refresh") {
+	if gui_button(orui.to_id("file-picker-refresh"), "Refresh") {
 		file_picker_refresh()
 	}
 
-	if gui_button(orui.to_id("file-picker-cancel"), "cancel") {
+	if gui_button(orui.to_id("file-picker-cancel"), "Cancel") {
 		file_picker_close()
 
 		return false
@@ -523,7 +523,7 @@ file_picker_builtin_draw :: proc() -> bool {
 		status_text := string(s.status_buffer[:s.status_length])
 
 		if s.status_is_error {
-			gui_wrap_label_row(orui.to_id("file-picker-status"), fmt.tprintf("error: %s", status_text), GUI_ERROR_TEXT_COL)
+			gui_wrap_label_row(orui.to_id("file-picker-status"), fmt.tprintf("Error: %s", status_text), GUI_ERROR_TEXT_COL)
 		} else {
 			gui_wrap_label_row(orui.to_id("file-picker-status"), status_text, GUI_TEXT_COL)
 		}
@@ -575,7 +575,7 @@ file_picker_builtin_draw :: proc() -> bool {
 	}
 
 	if len(s.entries) == 0 && goto_dir == "" && !chosen {
-		gui_label_row(gui_next_auto_id("file-picker-empty"), "no folders or image files")
+		gui_label_row(gui_next_auto_id("file-picker-empty"), "No folders or image files")
 	}
 
 	orui.scrollbar(

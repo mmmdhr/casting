@@ -71,7 +71,7 @@ file_picker_sdl_init_calls: int
 
 // the filter list must stay valid until the callback runs.
 // it lives at file scope for that reason.
-file_picker_filters := [1]sdl3.DialogFileFilter{{name = "images", pattern = "png;jpg;jpeg"}}
+file_picker_filters := [1]sdl3.DialogFileFilter{{name = "Images", pattern = "png;jpg;jpeg"}}
 
 // ensure_init inits only the SDL events subsystem, once.
 // video and audio stay untouched. raylib owns the window.

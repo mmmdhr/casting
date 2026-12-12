@@ -1248,11 +1248,11 @@ gui_draw :: proc() {
 			gui_draft_viewport_mode = .ONE_TO_ONE
 			set_viewport_mode(.ONE_TO_ONE)
 		}
-		if gui_radio(orui.to_id("viewport-mode-nearest"), "nearest", g_viewport_mode == .FIT_NEAREST) {
+		if gui_radio(orui.to_id("viewport-mode-nearest"), "Nearest", g_viewport_mode == .FIT_NEAREST) {
 			gui_draft_viewport_mode = .FIT_NEAREST
 			set_viewport_mode(.FIT_NEAREST)
 		}
-		if gui_radio(orui.to_id("viewport-mode-bilinear"), "bilinear", g_viewport_mode == .FIT_BILINEAR) {
+		if gui_radio(orui.to_id("viewport-mode-bilinear"), "Bilinear", g_viewport_mode == .FIT_BILINEAR) {
 			gui_draft_viewport_mode = .FIT_BILINEAR
 			set_viewport_mode(.FIT_BILINEAR)
 		}
@@ -1261,10 +1261,10 @@ gui_draw :: proc() {
 		// the background mode picks what a ray miss shows. the color
 		// sliders show only in plain color mode.
 		gui_row_begin(orui.to_id("settings-background-row"))
-		if gui_radio(orui.to_id("background-mode-skybox"), "skybox", gui_draft_settings.background_mode == .SKYBOX) {
+		if gui_radio(orui.to_id("background-mode-skybox"), "Skybox", gui_draft_settings.background_mode == .SKYBOX) {
 			gui_draft_settings.background_mode = .SKYBOX
 		}
-		if gui_radio(orui.to_id("background-mode-plain"), "plain color", gui_draft_settings.background_mode == .PLAIN_COLOR) {
+		if gui_radio(orui.to_id("background-mode-plain"), "Plain color", gui_draft_settings.background_mode == .PLAIN_COLOR) {
 			gui_draft_settings.background_mode = .PLAIN_COLOR
 		}
 		gui_row_end()
@@ -1307,7 +1307,7 @@ gui_draw :: proc() {
 			gui_draft_settings.render_width,
 			gui_draft_settings.render_height,
 		)
-		if gui_button(orui.to_id("settings-apply-size"), "apply size") {
+		if gui_button(orui.to_id("settings-apply-size"), "Apply size") {
 			gui_pending_render_width = effective_width
 			gui_pending_render_height = effective_height
 			gui_draft_settings.render_width = effective_width
@@ -1323,19 +1323,19 @@ gui_draw :: proc() {
 
 		gui_label_row(orui.to_id("settings-camera-rotation-label"), "Camera rotation")
 
-		gui_float_slider("yaw", &gui_draft_settings.camera_rotation_degrees, -180, 180)
-		gui_float_slider("pitch", &gui_draft_settings.camera_pitch_degrees, -89, 89)
-		gui_float_slider("fov", &gui_draft_settings.field_of_view_degrees, 20, 120)
-		gui_float_slider("fog", &gui_draft_settings.fog_density, 0, 0.1)
-		gui_float_slider("ambient", &gui_draft_settings.ambient_light_scale, 0, 2)
-		gui_float_slider("spec cap", &gui_draft_settings.specular_light_cap, 0, 100)
-		gui_float_slider("spec scale", &gui_draft_settings.specular_intensity_scale, 0, 2)
-		gui_float_slider("shadow bias", &gui_draft_settings.shadow_ray_bias, 0, 0.001)
-		gui_float_slider("reflect bias", &gui_draft_settings.reflection_ray_bias, 0, 0.001)
-		gui_int_slider("bounces", &gui_draft_settings.max_reflection_bounces, 1, 8)
-		gui_int_slider("tile size", &gui_draft_settings.screen_tile_size, 4, 64)
-		gui_checkbox(orui.to_id("settings-primary-culling"), "primary culling", &gui_draft_settings.primary_culling)
-		gui_checkbox(orui.to_id("settings-progressive"), "progressive render", &gui_draft_settings.progressive_render)
+		gui_float_slider("Yaw", &gui_draft_settings.camera_rotation_degrees, -180, 180)
+		gui_float_slider("Pitch", &gui_draft_settings.camera_pitch_degrees, -89, 89)
+		gui_float_slider("FOV", &gui_draft_settings.field_of_view_degrees, 20, 120)
+		gui_float_slider("Fog", &gui_draft_settings.fog_density, 0, 0.1)
+		gui_float_slider("Ambient", &gui_draft_settings.ambient_light_scale, 0, 2)
+		gui_float_slider("Spec cap", &gui_draft_settings.specular_light_cap, 0, 100)
+		gui_float_slider("Spec scale", &gui_draft_settings.specular_intensity_scale, 0, 2)
+		gui_float_slider("Shadow bias", &gui_draft_settings.shadow_ray_bias, 0, 0.001)
+		gui_float_slider("Reflect bias", &gui_draft_settings.reflection_ray_bias, 0, 0.001)
+		gui_int_slider("Bounces", &gui_draft_settings.max_reflection_bounces, 1, 8)
+		gui_int_slider("Tile size", &gui_draft_settings.screen_tile_size, 4, 64)
+		gui_checkbox(orui.to_id("settings-primary-culling"), "Primary culling", &gui_draft_settings.primary_culling)
+		gui_checkbox(orui.to_id("settings-progressive"), "Progressive render", &gui_draft_settings.progressive_render)
 	}
 	gui_window_end(&gui_settings_window, settings_id)
 
