@@ -1315,6 +1315,12 @@ gui_draw :: proc() {
 			gui_resize_requested = true
 		}
 
+		// the picture button saves the shown full render as a png file.
+		// the file holds no gui panels. the result goes to the scene log.
+		if gui_button(orui.to_id("settings-take-picture"), "Take a picture") {
+			picture_take()
+		}
+
 		gui_label_row(orui.to_id("settings-camera-position-label"), "Camera position")
 
 		gui_float_slider("X", &gui_draft_settings.camera_origin.x, -20, 20)
