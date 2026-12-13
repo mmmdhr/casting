@@ -508,7 +508,12 @@ fog :: proc(distance: f32, color, fog_color: rl.Color) -> (result: rl.Color) {
 	result.r = u8(m.lerp(f32(fog_color.r), f32(color.r), fog_visibility))
 	result.g = u8(m.lerp(f32(fog_color.g), f32(color.g), fog_visibility))
 	result.b = u8(m.lerp(f32(fog_color.b), f32(color.b), fog_visibility))
-	result.a = 255
+
+	// blend alpha with the same factor as rgb. a fog color with
+	// alpha 255 keeps the surface alpha. a lower alpha makes a
+	// fogged surface partly transparent in plain color mode. round
+	// alpha so two full alphas stay at 255 in float math.
+	result.a = u8(m.lerp(f32(fog_color.a), f32(color.a), fog_visibility) + 0.5)
 	return
 }
 

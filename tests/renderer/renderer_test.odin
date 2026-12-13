@@ -3,6 +3,7 @@ package renderer_test
 // these tests live outside source/ on purpose. core:testing pulls core:os,
 // and core:os panics at compile time on js/wasm. the web build compiles source/ only.
 
+import m "core:math"
 import l "core:math/linalg"
 import rl "vendor:raylib"
 import game "../../source"
@@ -321,6 +322,40 @@ test_background_miss_plain_and_skybox :: proc(t: ^testing.T) {
 	sky_miss, sky_hit := game.trace_ray(rl.Vector3{}, rl.Vector3{1, 0, 0}, fallback, &game.no_culling)
 	testing.expect(t, sky_hit < 0, "an empty scene ray must miss in skybox mode too")
 	testing.expect(t, sky_miss == fallback, "a skybox miss with no face pixels must give the fallback")
+}
+
+// fog blends alpha with the same factor as rgb. the factor is
+// exp(-(distance * density)^2). an opaque surface (alpha 255, as
+// trace_ray gives for a hit) fogged toward alpha 0 or 128 must
+// give rounded lerp(fog alpha, 255, factor). fog alpha 255, as
+// skybox mode gives, keeps 255. plain color mode passes the
+// selected alpha as the fog alpha (see the miss test above).
+@(test)
+test_fog_blends_alpha :: proc(t: ^testing.T) {
+	previous_density := game.render_settings.fog_density
+	defer game.render_settings.fog_density = previous_density
+
+	density: f32 = 0.05
+	dist: f32 = 10
+	game.render_settings.fog_density = density
+	surface := rl.Color{200, 100, 50, 255}
+	visibility := m.pow(m.E, -m.pow(dist * density, 2))
+
+	expected_alpha :: proc(visibility: f32, fog_a, surface_a: u8) -> u8 {
+		return u8(m.lerp(f32(fog_a), f32(surface_a), visibility) + 0.5)
+	}
+
+	fog_alphas := [3]u8{0, 128, 255}
+	for fog_a in fog_alphas {
+		fog_color := rl.Color{10, 20, 30, fog_a}
+		got := game.fog(dist, surface, fog_color)
+		testing.expectf(t, got.a == expected_alpha(visibility, fog_a, surface.a), "fog alpha %v: expected %v, got %v", fog_a, expected_alpha(visibility, fog_a, surface.a), got.a)
+		testing.expectf(t, got.r == u8(m.lerp(f32(fog_color.r), f32(surface.r), visibility)), "fog alpha %v: red must blend as before", fog_a)
+	}
+
+	// no fog keeps the surface alpha. visibility is 1 at density 0.
+	game.render_settings.fog_density = 0
+	testing.expect(t, game.fog(dist, surface, rl.Color{10, 20, 30, 0}).a == surface.a, "fog factor zero must keep the surface alpha")
 }
 
 // a checkerboard with zero uv offset samples as before the offset existed.
