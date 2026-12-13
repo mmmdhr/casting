@@ -296,8 +296,26 @@ test_background_miss_plain_and_skybox :: proc(t: ^testing.T) {
 	plain_miss, plain_hit := game.trace_ray(rl.Vector3{}, rl.Vector3{1, 0, 0}, fallback, &game.no_culling)
 	testing.expect(t, plain_hit < 0, "an empty scene ray must miss")
 	testing.expect(t, plain_miss == plain, "a plain color miss must give exactly the selected color")
+	testing.expect(t, !game.background_shows_transparency(), "a full alpha plain color must not show transparency")
 
+	// a plain color below full alpha keeps its alpha on a miss. the
+	// viewport blends that pixel over the transparency checkerboard.
+	transparent := rl.Color{10, 20, 30, 128}
+	game.render_settings.background_color = transparent
+	testing.expect(t, game.background_shows_transparency(), "a reduced alpha plain color must show transparency")
+
+	transparent_miss, transparent_hit := game.trace_ray(rl.Vector3{}, rl.Vector3{1, 0, 0}, fallback, &game.no_culling)
+	testing.expect(t, transparent_hit < 0, "an empty scene ray must miss with a transparent plain color")
+	testing.expect(t, transparent_miss == transparent, "a transparent plain color miss must keep its alpha")
+
+	transparent_zero := rl.Color{10, 20, 30, 0}
+	game.render_settings.background_color = transparent_zero
+	zero_miss, _ := game.trace_ray(rl.Vector3{}, rl.Vector3{1, 0, 0}, fallback, &game.no_culling)
+	testing.expect(t, zero_miss == transparent_zero, "a zero alpha plain color miss must keep zero alpha")
+
+	game.render_settings.background_color = transparent
 	game.render_settings.background_mode = .SKYBOX
+	testing.expect(t, !game.background_shows_transparency(), "skybox mode must not show transparency")
 	testing.expect(t, game.sample_background(rl.Vector3{1, 0, 0}, fallback) == fallback, "skybox mode with no face pixels must give the fallback")
 
 	sky_miss, sky_hit := game.trace_ray(rl.Vector3{}, rl.Vector3{1, 0, 0}, fallback, &game.no_culling)

@@ -50,6 +50,9 @@ MAXIMUM_RENDER_DIMENSION :: 4096
 MAXIMUM_RENDER_PIXELS :: 8388608
 VIEWPORT_MINIMUM_AVAILABLE_WIDTH :: 160
 BACKGROUND_COLOR :: rl.BLACK
+TRANSPARENCY_CELL_SIZE :: 16
+TRANSPARENCY_CELL_LIGHT :: rl.Color{204, 204, 204, 255}
+TRANSPARENCY_CELL_DARK :: rl.Color{128, 128, 128, 255}
 WINDOW_WIDTH :: 1280
 WINDOW_HEIGHT :: 800
 TARGET_FPS :: 0
@@ -403,11 +406,53 @@ init_scene_objects :: proc() {
 	scene_initialized = true
 }
 
+// the checkerboard shows only for a plain color with alpha below full.
+background_shows_transparency :: proc() -> bool {
+	return render_settings.background_mode == .PLAIN_COLOR && render_settings.background_color.a < 255
+}
+
+// draw the transparency checkerboard under the scene texture. the cells
+// are screen pixels. the grid starts at the top left corner of the rect.
+draw_transparency_checkerboard :: proc(destination: rl.Rectangle) {
+	if !background_shows_transparency() {
+		return
+	}
+
+	if destination.width <= 0 || destination.height <= 0 {
+		return
+	}
+
+	x0 := i32(destination.x)
+	y0 := i32(destination.y)
+	x1 := x0 + i32(destination.width)
+	y1 := y0 + i32(destination.height)
+	cell := i32(TRANSPARENCY_CELL_SIZE)
+	column_count := (i32(destination.width) + cell - 1) / cell
+	row_count := (i32(destination.height) + cell - 1) / cell
+
+	for row in 0 ..< row_count {
+		y := y0 + row * cell
+		height := min(cell, y1 - y)
+		for column in 0 ..< column_count {
+			x := x0 + column * cell
+			width := min(cell, x1 - x)
+			cell_color := TRANSPARENCY_CELL_LIGHT if (row + column) % 2 == 0 else TRANSPARENCY_CELL_DARK
+			rl.DrawRectangle(x, y, width, height, cell_color)
+		}
+	}
+}
+
 draw :: proc() {
 	rl.BeginDrawing()
 	rl.ClearBackground(rl.BLACK)
 	if g_screen_tex.id != 0 {
 		destination := viewport_rect()
+		show_transparency := background_shows_transparency()
+
+		if show_transparency {
+			draw_transparency_checkerboard(destination)
+		}
+
 		source := rl.Rectangle{0, 0, f32(g_screen_tex.width), f32(g_screen_tex.height)}
 		// a live preview on the shown texture is valid in its rect only.
 		// the gpu scales that rect to the same viewport rect.
@@ -417,7 +462,17 @@ draw :: proc() {
 		   g_render_preview_height <= int(g_screen_tex.height) {
 			source = rl.Rectangle{0, 0, f32(g_render_preview_width), f32(g_render_preview_height)}
 		}
+		// alpha blending lets a transparent plain color miss show the
+		// checkerboard under the texture. opaque pixels keep their color.
+		if show_transparency {
+			rl.BeginBlendMode(.ALPHA)
+		}
+
 		rl.DrawTexturePro(g_screen_tex, source, destination, rl.Vector2{}, 0, rl.WHITE)
+
+		if show_transparency {
+			rl.EndBlendMode()
+		}
 	}
 	// gizmo and outline drawing goes over the texture and under the
 	// windows. clip it to the viewport rect so long outlines and

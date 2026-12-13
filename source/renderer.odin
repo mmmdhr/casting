@@ -551,6 +551,15 @@ trace_ray :: proc(
 		if isc.dist < 0 {
 			sky_color := sample_background(ray_dir, background)
 			color = add_color_scaled(color, sky_color, reflection_weight)
+
+			// a miss on the first ray shows the background only. keep its
+			// alpha in plain color mode. the viewport then shows the miss
+			// as transparent. a later miss is a reflection on an opaque
+			// surface, so that pixel stays opaque.
+			if bounce == 0 && render_settings.background_mode == .PLAIN_COLOR {
+				color.a = sky_color.a
+			}
+
 			break
 		}
 
