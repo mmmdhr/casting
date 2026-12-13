@@ -2,6 +2,8 @@ package game
 
 import m "core:math"
 import l "core:math/linalg"
+import "core:strconv"
+import "core:strings"
 import rl "vendor:raylib"
 
 Intersection :: struct {
@@ -60,6 +62,34 @@ Sphere_UV_Projection :: enum {
 	ORTHOGRAPHIC,
 	EQUIRECTANGULAR,
 }
+
+// one mesh face stores zero-based indices. an absent uv or
+// normal index is -1. the vertex lists stay in local space.
+Mesh_Face :: struct {
+	vert: [3]int,
+	uv:   [3]int,
+	norm: [3]int,
+}
+
+// a mesh from an obj file. the lists use the default allocator.
+// the inspector owns the lists while the mesh is in the scene.
+Mesh :: struct {
+	using _:         GameObject,
+	mat:             Material,
+	rotation:        rl.Vector3,
+	scale:           rl.Vector3,
+	rotation_matrix: l.Matrix3f32,
+	verts:           [dynamic]rl.Vector3,
+	uvs:             [dynamic]rl.Vector2,
+	norms:           [dynamic]rl.Vector3,
+	faces:           [dynamic]Mesh_Face,
+}
+
+OBJ_MAX_VERTS :: 65536
+OBJ_MAX_UVS :: 65536
+OBJ_MAX_NORMS :: 65536
+OBJ_MAX_FACES :: 65536
+OBJ_MAX_FILE_SIZE :: 16777216
 
 GameObjectPtr :: union {
 	^Sphere,
@@ -232,6 +262,7 @@ compile_scene :: proc() {
 		cu := &cubes[i]
 		cu.rotation_matrix = euler_rotation_matrix(cu.rotation)
 	}
+
 }
 
 ray_intersects_sphere :: proc(sphere: Sphere, origin, dir: rl.Vector3) -> Intersection {
@@ -510,12 +541,313 @@ ray_intersects_cube :: proc(cube: Cube, origin, dir: rl.Vector3) -> Intersection
 	return Intersection{origin, dir, world_normal, uv, hit_t, tangent, bitangent}
 }
 
+// free the owned lists of one mesh. the mesh value stays usable
+// as an empty mesh after the call.
+mesh_free_data :: proc(mesh: ^Mesh) {
+	if mesh == nil {
+		return
+	}
+
+	if mesh.verts != nil {
+		delete(mesh.verts)
+	}
+	if mesh.uvs != nil {
+		delete(mesh.uvs)
+	}
+	if mesh.norms != nil {
+		delete(mesh.norms)
+	}
+	if mesh.faces != nil {
+		delete(mesh.faces)
+	}
+	mesh.verts = nil
+	mesh.uvs = nil
+	mesh.norms = nil
+	mesh.faces = nil
+}
+
+mesh_world_pos :: proc(mesh: Mesh, local: rl.Vector3) -> rl.Vector3 {
+	scaled := rl.Vector3{local.x * mesh.scale.x, local.y * mesh.scale.y, local.z * mesh.scale.z}
+	return rl.Vector3{mesh.x, mesh.y, mesh.z} + l.matrix_mul_vector(mesh.rotation_matrix, scaled)
+}
+
+mesh_world_normal :: proc(mesh: Mesh, local: rl.Vector3) -> rl.Vector3 {
+	if mesh.scale.x == 0 || mesh.scale.y == 0 || mesh.scale.z == 0 {
+		return l.matrix_mul_vector(mesh.rotation_matrix, local)
+	}
+
+	// a nonuniform scale turns a normal by the inverse scale
+	// first, then by the rotation.
+	unscaled := rl.Vector3{local.x / mesh.scale.x, local.y / mesh.scale.y, local.z / mesh.scale.z}
+	return l.matrix_mul_vector(mesh.rotation_matrix, unscaled)
+}
+
+// test the mesh faces in order. the test is a linear scan with
+// no acceleration structure, so a large mesh costs one face
+// test per ray. the nearest hit by distance wins.
+ray_intersects_mesh :: proc(mesh: Mesh, origin, dir: rl.Vector3) -> Intersection {
+	result := NO_INTERSECTION
+
+	for face in mesh.faces {
+		pos0 := mesh_world_pos(mesh, mesh.verts[face.vert[0]])
+		pos1 := mesh_world_pos(mesh, mesh.verts[face.vert[1]])
+		pos2 := mesh_world_pos(mesh, mesh.verts[face.vert[2]])
+		triangle := Triangle{pos = {pos0, pos1, pos2}}
+		triangle.edge_b = pos1 - pos0
+		triangle.edge_c = pos2 - pos0
+		triangle.edge_b_length = l.length(triangle.edge_b)
+		triangle.edge_c_length = l.length(triangle.edge_c)
+		if triangle.edge_b_length <= 1e-12 || triangle.edge_c_length <= 1e-12 {
+			continue
+		}
+		cross_value := l.cross(triangle.edge_b, triangle.edge_c)
+		if l.length(cross_value) <= 1e-12 {
+			continue
+		}
+		triangle.normal = l.normalize(cross_value)
+
+		hit := ray_intersects_triangle(triangle, origin, dir)
+		if hit.dist < 0 || (result.dist >= 0 && hit.dist >= result.dist) {
+			continue
+		}
+
+		// the triangle uv holds beta and gamma. alpha follows.
+		beta := hit.uv.x
+		gamma := hit.uv.y
+		alpha := 1 - beta - gamma
+
+		if face.uv[0] >= 0 && face.uv[1] >= 0 && face.uv[2] >= 0 {
+			hit.uv = mesh.uvs[face.uv[0]] * alpha + mesh.uvs[face.uv[1]] * beta + mesh.uvs[face.uv[2]] * gamma
+		}
+
+		// without a full set of normals, the face normal stays.
+		// without uv data, the barycentric uv stays, like the
+		// plain triangle object.
+		if face.norm[0] >= 0 && face.norm[1] >= 0 && face.norm[2] >= 0 {
+			normal_value := mesh_world_normal(mesh, mesh.norms[face.norm[0]]) * alpha +
+				mesh_world_normal(mesh, mesh.norms[face.norm[1]]) * beta +
+				mesh_world_normal(mesh, mesh.norms[face.norm[2]]) * gamma
+			if l.length(normal_value) > 1e-12 {
+				hit.normal = l.normalize(normal_value)
+			}
+		}
+
+		result = hit
+	}
+
+	return result
+}
+
+obj_resolve_index :: proc(text: string, count: int) -> (index: int, ok: bool) {
+	if text == "" {
+		return -1, true
+	}
+
+	value, parsed := strconv.parse_int(text)
+	if !parsed || value == 0 {
+		return -1, false
+	}
+
+	if value > 0 {
+		index = value - 1
+	} else {
+		index = count + value
+	}
+
+	return index, index >= 0 && index < count
+}
+
+// parse one face corner. the forms are v, v/vt, v//vn, and
+// v/vt/vn. a missing part gives index -1.
+obj_parse_corner :: proc(text: string, mesh: Mesh) -> (corner: [3]int, ok: bool) {
+	corner = {-1, -1, -1}
+	parts: [3]string
+	part_count := 0
+	start := 0
+
+	for i in 0 ..= len(text) {
+		if i == len(text) || text[i] == '/' {
+			if part_count >= 3 {
+				return corner, false
+			}
+			parts[part_count] = text[start:i]
+			part_count += 1
+			start = i + 1
+		}
+	}
+
+	vert_index, vert_ok := obj_resolve_index(parts[0], len(mesh.verts))
+	if !vert_ok || vert_index < 0 {
+		return corner, false
+	}
+	corner[0] = vert_index
+
+	if part_count > 1 {
+		uv_index, uv_ok := obj_resolve_index(parts[1], len(mesh.uvs))
+		if !uv_ok {
+			return corner, false
+		}
+		corner[1] = uv_index
+	}
+
+	if part_count > 2 {
+		norm_index, norm_ok := obj_resolve_index(parts[2], len(mesh.norms))
+		if !norm_ok {
+			return corner, false
+		}
+		corner[2] = norm_index
+	}
+
+	return corner, true
+}
+
+obj_parse_floats :: proc(tokens: []string, count: int) -> (values: [3]f32, ok: bool) {
+	if len(tokens) < count + 1 {
+		return values, false
+	}
+
+	for i in 0 ..< count {
+		value, parsed := strconv.parse_f32(tokens[i + 1])
+		if !parsed {
+			return values, false
+		}
+		values[i] = value
+	}
+
+	return values, true
+}
+
+// parse obj text into a mesh with local lists. lines for
+// materials and groups are ignored, so mtllib and usemtl
+// have no effect and illum is never read. a bad line, a bad
+// index, or a limit stops the parse with no partial mesh.
+// on failure the lists are freed here and the mesh value
+// stays empty.
+obj_parse_text :: proc(text: string) -> (mesh: Mesh, ok: bool) {
+	ok = obj_parse_into(text, &mesh)
+	if !ok {
+		mesh = {}
+	}
+	return mesh, ok
+}
+
+obj_parse_into :: proc(text: string, mesh: ^Mesh) -> bool {
+	line_start := 0
+	for line_start <= len(text) {
+		line_end := line_start
+		for line_end < len(text) && text[line_end] != '\n' {
+			line_end += 1
+		}
+		line := text[line_start:line_end]
+		line_start = line_end + 1
+
+		if len(line) > 0 && line[len(line) - 1] == '\r' {
+			line = line[:len(line) - 1]
+		}
+
+		tokens, tokens_err := strings.fields(line, context.temp_allocator)
+		if tokens_err != nil || len(tokens) == 0 {
+			continue
+		}
+
+		switch tokens[0] {
+		case "v":
+			if len(mesh.verts) >= OBJ_MAX_VERTS {
+				mesh_free_data(mesh)
+				return false
+			}
+			values, parsed := obj_parse_floats(tokens, 3)
+			if !parsed {
+				mesh_free_data(mesh)
+				return false
+			}
+			append(&mesh.verts, rl.Vector3{values[0], values[1], values[2]})
+		case "vt":
+			if len(mesh.uvs) >= OBJ_MAX_UVS {
+				mesh_free_data(mesh)
+				return false
+			}
+			values, parsed := obj_parse_floats(tokens, 2)
+			if !parsed {
+				mesh_free_data(mesh)
+				return false
+			}
+			append(&mesh.uvs, rl.Vector2{values[0], values[1]})
+		case "vn":
+			if len(mesh.norms) >= OBJ_MAX_NORMS {
+				mesh_free_data(mesh)
+				return false
+			}
+			values, parsed := obj_parse_floats(tokens, 3)
+			if !parsed {
+				mesh_free_data(mesh)
+				return false
+			}
+			append(&mesh.norms, rl.Vector3{values[0], values[1], values[2]})
+		case "f":
+			if len(tokens) < 4 {
+				mesh_free_data(mesh)
+				return false
+			}
+			corners: [dynamic][3]int
+			corners.allocator = context.temp_allocator
+			defer delete(corners)
+			for token_index in 1 ..< len(tokens) {
+				corner, parsed := obj_parse_corner(tokens[token_index], mesh^)
+				if !parsed {
+					mesh_free_data(mesh)
+					return false
+				}
+				append(&corners, corner)
+			}
+			// a fan turns a polygon into triangles.
+			for corner_index in 1 ..< len(corners) - 1 {
+				if len(mesh.faces) >= OBJ_MAX_FACES {
+					mesh_free_data(mesh)
+					return false
+				}
+				face := Mesh_Face{}
+				face.vert = {corners[0][0], corners[corner_index][0], corners[corner_index + 1][0]}
+				face.uv = {corners[0][1], corners[corner_index][1], corners[corner_index + 1][1]}
+				face.norm = {corners[0][2], corners[corner_index][2], corners[corner_index + 1][2]}
+				append(&mesh.faces, face)
+			}
+		case:
+			// comments and all other lines are ignored.
+		}
+	}
+
+	if len(mesh.verts) == 0 || len(mesh.faces) == 0 {
+		mesh_free_data(mesh)
+		return false
+	}
+
+	return true
+}
+
+// read one obj file and parse it. the file read uses the
+// same wrapper as textures, so a web MEMFS path works too.
+obj_load_file :: proc(path: string) -> (mesh: Mesh, ok: bool) {
+	data, loaded := read_entire_file(path)
+	if !loaded {
+		return mesh, false
+	}
+	defer delete(data)
+
+	if len(data) == 0 || len(data) > OBJ_MAX_FILE_SIZE {
+		return mesh, false
+	}
+
+	return obj_parse_text(string(data))
+}
+
 ray_intersects :: proc {
 	ray_intersects_sphere,
 	ray_intersects_surface,
 	ray_intersects_triangle,
 	ray_intersects_cone,
 	ray_intersects_cube,
+	ray_intersects_mesh,
 }
 
 material_of :: proc(object: GameObjectPtr) -> Material {
@@ -547,6 +879,7 @@ Cull_Mask :: struct {
 	triangle: [SCENE_MAX_PER_KIND]bool,
 	cone:     [SCENE_MAX_PER_KIND]bool,
 	cube:     [SCENE_MAX_PER_KIND]bool,
+	mesh:     [SCENE_MAX_PER_KIND]bool,
 }
 
 no_culling: Cull_Mask
@@ -654,5 +987,4 @@ ray_occluded :: proc(origin, dir: rl.Vector3, limit: f32) -> bool {
 }
 
 // todo: add cylinders and cones.
-// todo: add triangle and polygon support.
-// todo: add obj file support.
+// todo: add an acceleration structure for mesh faces.
