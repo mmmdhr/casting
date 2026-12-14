@@ -98,7 +98,7 @@ file_picker_sdl_init_calls: int
 file_picker_filters := [3]sdl3.DialogFileFilter{
 	{name = "Images", pattern = "png;jpg;jpeg"},
 	{name = "OBJ models", pattern = "obj"},
-	{name = "Casting scenes", pattern = "casting"},
+	{name = "Casting scenes", pattern = "bin"},
 }
 
 // ensure_init inits only the SDL events subsystem, once.

@@ -43,7 +43,7 @@ import rl "vendor:raylib"
 
 SCENE_FILE_MAGIC :: "CASTING"
 SCENE_FILE_VERSION :: u32(1)
-SCENE_FILE_EXTENSION :: ".casting"
+SCENE_FILE_EXTENSION :: ".bin"
 SCENE_FILE_MAX_STRING :: 8192
 
 // one parsed scene before it goes live. the mesh lists and the
@@ -77,7 +77,7 @@ scene_file_pending_valid: bool
 scene_file_name_counter: int
 
 scene_file_name :: proc(number: int) -> string {
-	return fmt.tprintf("casting-%d.casting", number)
+	return fmt.tprintf("casting-%d.bin", number)
 }
 
 // write helpers. each value goes out byte by byte, low byte first.
@@ -154,10 +154,44 @@ scene_write_material :: proc(out: ^[dynamic]u8, mat: Material) {
 	}
 }
 
+// a shallow copy of the live scene for the encode path. the
+// owned parts (mesh lists, texture pixels) stay with the live
+// objects. the encoder reads values and paths only.
+scene_file_live_snapshot :: proc() -> Scene_Data {
+	return {
+		settings = render_settings,
+		spheres = spheres,
+		sphere_count = sphere_count,
+		cubes = cubes,
+		cube_count = cube_count,
+		cones = cones,
+		cone_count = cone_count,
+		triangles = triangles,
+		triangle_count = triangle_count,
+		surfaces = surfaces,
+		surface_count = surface_count,
+		meshes = meshes,
+		mesh_count = mesh_count,
+		lights = lights,
+		light_count = light_count,
+	}
+}
+
 // encode the live scene. the caller owns the returned bytes.
-// a mesh with no obj source path cannot round trip, so the
-// encode then fails instead of writing a lossy file.
 scene_file_encode :: proc() -> (data: []byte, message: string, ok: bool) {
+	return scene_file_encode_scene(scene_file_live_snapshot())
+}
+
+// encode any scene value, live or built in code. this is the
+// buffer entry point for generators that build a scene once and
+// keep it as a binary file. the caller owns the returned bytes.
+// a mesh with no obj source path cannot round trip, so the
+// encode then fails instead of writing a lossy file. mesh lists
+// and texture pixels in the input are not read. a built scene
+// needs only transforms, materials with texture paths, and mesh
+// source paths.
+scene_file_encode_scene :: proc(input: Scene_Data) -> (data: []byte, message: string, ok: bool) {
+	scene_data := input
 	out: [dynamic]u8
 
 	magic_text := SCENE_FILE_MAGIC
@@ -166,7 +200,7 @@ scene_file_encode :: proc() -> (data: []byte, message: string, ok: bool) {
 	}
 	scene_write_u32(&out, SCENE_FILE_VERSION)
 
-	settings := render_settings
+	settings := scene_data.settings
 	scene_write_u32(&out, u32(settings.background_mode))
 	scene_write_color(&out, settings.background_color)
 	scene_write_i32(&out, settings.render_width)
@@ -186,9 +220,9 @@ scene_file_encode :: proc() -> (data: []byte, message: string, ok: bool) {
 	scene_write_u8(&out, settings.primary_culling ? 1 : 0)
 	scene_write_u8(&out, settings.progressive_render ? 1 : 0)
 
-	scene_write_u32(&out, u32(sphere_count))
-	for i in 0 ..< sphere_count {
-		sphere := &spheres[i]
+	scene_write_u32(&out, u32(scene_data.sphere_count))
+	for i in 0 ..< scene_data.sphere_count {
+		sphere := &scene_data.spheres[i]
 		scene_write_vec3(&out, {sphere.x, sphere.y, sphere.z})
 		scene_write_material(&out, sphere.mat)
 		scene_write_f32(&out, sphere.radius)
@@ -196,18 +230,18 @@ scene_file_encode :: proc() -> (data: []byte, message: string, ok: bool) {
 		scene_write_u32(&out, u32(sphere.uv_projection))
 	}
 
-	scene_write_u32(&out, u32(cube_count))
-	for i in 0 ..< cube_count {
-		cube := &cubes[i]
+	scene_write_u32(&out, u32(scene_data.cube_count))
+	for i in 0 ..< scene_data.cube_count {
+		cube := &scene_data.cubes[i]
 		scene_write_vec3(&out, {cube.x, cube.y, cube.z})
 		scene_write_material(&out, cube.mat)
 		scene_write_vec3(&out, cube.size)
 		scene_write_vec3(&out, cube.rotation)
 	}
 
-	scene_write_u32(&out, u32(cone_count))
-	for i in 0 ..< cone_count {
-		cone := &cones[i]
+	scene_write_u32(&out, u32(scene_data.cone_count))
+	for i in 0 ..< scene_data.cone_count {
+		cone := &scene_data.cones[i]
 		scene_write_vec3(&out, {cone.x, cone.y, cone.z})
 		scene_write_material(&out, cone.mat)
 		scene_write_f32(&out, cone.radius)
@@ -215,25 +249,25 @@ scene_file_encode :: proc() -> (data: []byte, message: string, ok: bool) {
 		scene_write_vec3(&out, cone.rotation)
 	}
 
-	scene_write_u32(&out, u32(triangle_count))
-	for i in 0 ..< triangle_count {
-		triangle := &triangles[i]
+	scene_write_u32(&out, u32(scene_data.triangle_count))
+	for i in 0 ..< scene_data.triangle_count {
+		triangle := &scene_data.triangles[i]
 		for point in triangle.pos {
 			scene_write_vec3(&out, point)
 		}
 		scene_write_material(&out, triangle.mat)
 	}
 
-	scene_write_u32(&out, u32(surface_count))
-	for i in 0 ..< surface_count {
-		surface := &surfaces[i]
+	scene_write_u32(&out, u32(scene_data.surface_count))
+	for i in 0 ..< scene_data.surface_count {
+		surface := &scene_data.surfaces[i]
 		scene_write_vec3(&out, {surface.x, surface.y, surface.z})
 		scene_write_material(&out, surface.mat)
 		scene_write_vec3(&out, surface.dir)
 	}
 
-	scene_write_u32(&out, u32(mesh_count))
-	for i in 0 ..< mesh_count {
+	scene_write_u32(&out, u32(scene_data.mesh_count))
+	for i in 0 ..< scene_data.mesh_count {
 		mesh := &meshes[i]
 		if mesh.source_path == "" {
 			delete(out)
@@ -246,9 +280,9 @@ scene_file_encode :: proc() -> (data: []byte, message: string, ok: bool) {
 		scene_write_string(&out, mesh.source_path)
 	}
 
-	scene_write_u32(&out, u32(light_count))
-	for i in 0 ..< light_count {
-		switch light in lights[i] {
+	scene_write_u32(&out, u32(scene_data.light_count))
+	for i in 0 ..< scene_data.light_count {
+		switch light in scene_data.lights[i] {
 		case PointLight:
 			scene_write_u32(&out, 0)
 			scene_write_vec3(&out, {light.x, light.y, light.z})
@@ -814,6 +848,22 @@ scene_file_sync_gui_settings :: proc() {
 	strings.write_string(&gui_render_height_input, fmt.tprintf("%d", render_settings.render_height))
 }
 
+// decode scene bytes and queue the scene for the idle apply
+// path. this is the buffer mirror of scene_file_encode_scene.
+// a bad input changes nothing and the message says why.
+scene_file_load_data :: proc(data: []byte) -> (message: string, ok: bool) {
+	decoded, decode_message, decoded_ok := scene_file_decode(data)
+	if !decoded_ok {
+		return decode_message, false
+	}
+
+	if !scene_file_queue(decoded) {
+		return "a scene change is already pending", false
+	}
+
+	return "", true
+}
+
 // read one scene file and queue it. a bad file changes nothing.
 scene_file_load_path :: proc(path: string) -> bool {
 	data, loaded := read_entire_file(path)
@@ -823,13 +873,9 @@ scene_file_load_path :: proc(path: string) -> bool {
 	}
 	defer delete(data)
 
-	decoded, message, decoded_ok := scene_file_decode(data)
-	if !decoded_ok {
+	message, queued := scene_file_load_data(data)
+	if !queued {
 		scene_log(.ERROR, fmt.tprintf("scene load failed: %s (%s)", path, message))
-		return false
-	}
-
-	if !scene_file_queue(decoded) {
 		return false
 	}
 
@@ -843,6 +889,30 @@ scene_file_ensure_extension :: proc(path: string) -> string {
 	}
 
 	return fmt.tprintf("%s%s", path, SCENE_FILE_EXTENSION)
+}
+
+// encode any scene value and write the bytes to one path. this
+// is the file mirror of scene_file_encode_scene, for generators
+// that build a scene once and keep it as a binary file. the
+// write goes through the same file wrapper as the user save,
+// so a native path writes a real file.
+scene_file_save_scene :: proc(scene_data: Scene_Data, path: string) -> bool {
+	target := scene_file_ensure_extension(path)
+
+	data, message, encoded := scene_file_encode_scene(scene_data)
+	if !encoded {
+		scene_log(.ERROR, fmt.tprintf("scene save failed: %s", message))
+		return false
+	}
+	defer delete(data)
+
+	if !write_entire_file(target, data) {
+		scene_log(.ERROR, fmt.tprintf("scene save failed: could not write %s", target))
+		return false
+	}
+
+	scene_log(.INFO, fmt.tprintf("scene saved: %s", target))
+	return true
 }
 
 // encode the live scene and deliver the bytes to one path.

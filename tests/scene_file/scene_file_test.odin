@@ -99,6 +99,71 @@ test_scene_file :: proc(t: ^testing.T) {
 	}
 
 	check_bad_files(t, data, mesh_path)
+	check_built_scene(t)
+}
+
+// a scene built in code, never live, must encode to a buffer and
+// to a file, then load back through the buffer entry point.
+check_built_scene :: proc(t: ^testing.T) {
+	built: game.Scene_Data
+	built.settings = game.render_settings
+	built.settings.fog_density = 0.09
+	built.settings.render_width = 111
+	built.spheres[0] = {
+		{7, 8, 9},
+		{
+			phong_exp = 88,
+			reflectivity = 0.4,
+			shader = game.Texture_Shader{
+				path = strings.clone("assets/ball.png"),
+				uv_scale = {4, 5},
+				filter = .BILINEAR,
+			},
+		},
+		3.5,
+		{1, 1, 1},
+		.ORTHOGRAPHIC,
+		{},
+	}
+	built.sphere_count = 1
+	built.lights[0] = game.PointLight{{1, 1, 1}, {255, 255, 255, 255}, 7}
+	built.light_count = 1
+	defer {
+		game.scene_data_free(&built)
+	}
+
+	data, encode_message, encoded := game.scene_file_encode_scene(built)
+	testing.expectf(t, encoded, "the built scene must encode: %s", encode_message)
+	defer delete(data)
+
+	decoded, decode_message, decoded_ok := game.scene_file_decode(data)
+	testing.expectf(t, decoded_ok, "the built scene must decode: %s", decode_message)
+	if decoded_ok {
+		testing.expect(t, decoded.sphere_count == 1, "decoded built sphere count must match")
+		testing.expect(t, decoded.spheres[0].radius == 3.5, "decoded built radius must match")
+		testing.expect(t, decoded.settings.fog_density == 0.09, "decoded built fog must match")
+		testing.expect(t, decoded.settings.render_width == 111, "decoded built width must match")
+		shader, is_texture := decoded.spheres[0].mat.shader.(game.Texture_Shader)
+		testing.expect(t, is_texture && shader.path == "assets/ball.png", "decoded built texture path must match")
+		testing.expect(t, is_texture && len(shader.data) > 0, "decoded built texture must hold pixels")
+		game.scene_data_free(&decoded)
+	}
+
+	preset_path := "scene_file_preset_test.bin"
+	defer os.remove(preset_path)
+	testing.expect(t, game.scene_file_save_scene(built, preset_path), "the built scene must save to a file")
+
+	file_data, read_ok := game.read_entire_file(preset_path)
+	testing.expect(t, read_ok, "the saved file must read back")
+	defer delete(file_data)
+
+	load_message, loaded := game.scene_file_load_data(file_data)
+	testing.expectf(t, loaded, "the saved bytes must load: %s", load_message)
+	testing.expect(t, game.scene_file_apply_pending(), "the queued built scene must apply")
+	testing.expect(t, game.sphere_count == 1, "live built sphere count must match")
+	testing.expect(t, game.spheres[0].radius == 3.5, "live built radius must match")
+	testing.expect(t, game.render_settings.fog_density == 0.09, "live built fog must match")
+	testing.expect(t, game.light_count == 1, "live built light count must match")
 }
 
 build_test_scene :: proc(t: ^testing.T, mesh_path: string) {
