@@ -17,6 +17,12 @@ gui_ctx: ^orui.Context
 gui_first_frame: bool
 gui_draft_settings: Render_Settings
 gui_draft_viewport_mode: Viewport_Mode
+// the draft preset radio edits only this copy. a click stores the
+// target here. the idle apply path swaps the live scene, like the
+// inspector drafts, so no render job reads a half swapped scene.
+gui_draft_scene_preset: Scene_Preset = .OCEAN
+gui_requested_scene_preset: Scene_Preset = .OCEAN
+gui_scene_preset_requested: bool
 gui_text_input_active: bool
 gui_font: rl.Font
 gui_font_is_custom: bool
@@ -1082,6 +1088,9 @@ gui_init :: proc() {
 	gui_background_blue = f32(render_settings.background_color.b)
 	gui_background_alpha = f32(render_settings.background_color.a)
 	gui_draft_viewport_mode = g_viewport_mode
+	gui_draft_scene_preset = current_scene_preset
+	gui_requested_scene_preset = current_scene_preset
+	gui_scene_preset_requested = false
 	gui_text_input_active = false
 	gui_resize_requested = false
 	gui_inspector_apply_failed = false
@@ -1241,6 +1250,27 @@ gui_draw :: proc() {
 	if settings_body_shown {
 		gui_label_row(orui.to_id("settings-help"), "RMB/MMB: look | WASD: fly")
 
+		// the preset radios edit only the draft copy. a click stores
+		// the target. the idle apply path below swaps the live scene.
+		gui_label_row(orui.to_id("settings-scene-preset-label"), "Scene preset")
+		gui_row_begin(orui.to_id("settings-scene-preset-row"))
+		if gui_radio(orui.to_id("scene-preset-ocean"), "Ocean", gui_draft_scene_preset == .OCEAN) {
+			gui_draft_scene_preset = .OCEAN
+			gui_requested_scene_preset = .OCEAN
+			gui_scene_preset_requested = true
+		}
+		if gui_radio(orui.to_id("scene-preset-tea-party"), "Tea party", gui_draft_scene_preset == .TEA_PARTY) {
+			gui_draft_scene_preset = .TEA_PARTY
+			gui_requested_scene_preset = .TEA_PARTY
+			gui_scene_preset_requested = true
+		}
+		if gui_radio(orui.to_id("scene-preset-empty"), "Empty", gui_draft_scene_preset == .EMPTY) {
+			gui_draft_scene_preset = .EMPTY
+			gui_requested_scene_preset = .EMPTY
+			gui_scene_preset_requested = true
+		}
+		gui_row_end()
+
 		// one exclusive set of three. radios show the active mode.
 		// the viewport mode changes only how the finished image is drawn.
 		// it never starts a new ray render.
@@ -1378,7 +1408,8 @@ gui_draw :: proc() {
 	// draft change, the flag stays clear, so the active render can
 	// finish and valid edits are not cancelled in a loop.
 	g_render_restart_requested =
-		settings_differ_without_render_size() || inspector_apply_due() || inspector_lights_differ()
+		settings_differ_without_render_size() || inspector_apply_due() || inspector_lights_differ() ||
+		gui_scene_preset_requested
 }
 
 gui_material_draft_changed_since_failure :: proc() -> bool {
@@ -1484,6 +1515,22 @@ gui_apply_pending_settings :: proc() {
 		scene_file_sync_gui_settings()
 		apply_render_settings(render_settings)
 		return
+	}
+
+	// the preset swap runs only here, while no render job is active.
+	// the inspector drafts go away with the old scene. the camera and
+	// the render settings stay as they are.
+	if gui_scene_preset_requested {
+		gui_scene_preset_requested = false
+		if gui_requested_scene_preset != current_scene_preset {
+			inspector_reset_for_scene()
+			gui_inspector_apply_failed = false
+			apply_scene_preset(gui_requested_scene_preset)
+			gui_draft_scene_preset = current_scene_preset
+			apply_render_settings(gui_combined_settings())
+			return
+		}
+		gui_draft_scene_preset = current_scene_preset
 	}
 
 	if gui_resize_requested {
