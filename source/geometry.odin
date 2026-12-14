@@ -97,6 +97,7 @@ GameObjectPtr :: union {
 	^Triangle,
 	^Cone,
 	^Cube,
+	^Mesh,
 }
 
 euler_to_direction :: proc(rotation_degrees: rl.Vector3) -> rl.Vector3 {
@@ -263,6 +264,10 @@ compile_scene :: proc() {
 		cu.rotation_matrix = euler_rotation_matrix(cu.rotation)
 	}
 
+	for i in 0 ..< mesh_count {
+		me := &meshes[i]
+		me.rotation_matrix = euler_rotation_matrix(me.rotation)
+	}
 }
 
 ray_intersects_sphere :: proc(sphere: Sphere, origin, dir: rl.Vector3) -> Intersection {
@@ -868,6 +873,8 @@ material_of :: proc(object: GameObjectPtr) -> Material {
 		material = v.mat
 	case ^Cube:
 		material = v.mat
+	case ^Mesh:
+		material = v.mat
 	}
 	return material
 }
@@ -968,6 +975,7 @@ cast_ray :: proc(
 	)
 	raycast_objects(cones[:cone_count], mask.cone[:cone_count], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
 	raycast_objects(cubes[:cube_count], mask.cube[:cube_count], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
+	raycast_objects(meshes[:mesh_count], mask.mesh[:mesh_count], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
 
 	if any_hit {
 		return nearest_ptr, nearest

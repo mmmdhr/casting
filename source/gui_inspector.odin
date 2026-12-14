@@ -222,7 +222,7 @@ inspector_object_at :: proc(kind: Inspector_Kind, object_index: int) -> GameObje
 }
 
 inspector_find_object :: proc(object: GameObjectPtr) -> (kind: Inspector_Kind, object_index: int, found: bool) {
-	switch value in object {
+	#partial switch value in object {
 	case ^Sphere:
 		for current_index in 0 ..< sphere_count {
 			if &spheres[current_index] == value {
@@ -258,7 +258,7 @@ inspector_find_object :: proc(object: GameObjectPtr) -> (kind: Inspector_Kind, o
 }
 
 inspector_live_material_pointer :: proc(object: GameObjectPtr) -> ^Material {
-	switch value in object {
+	#partial switch value in object {
 	case ^Sphere:
 		return &value.mat
 	case ^Cube:
@@ -290,7 +290,7 @@ inspector_sync_entry :: proc(entry: ^Inspector_Entry, object: GameObjectPtr) {
 		return
 	}
 	entry.material = material_of(object)
-	switch value in object {
+	#partial switch value in object {
 	case ^Sphere:
 		entry.kind = .SPHERE
 		entry.position = {value.x, value.y, value.z}
@@ -1717,7 +1717,7 @@ inspector_apply :: proc() -> bool {
 		if object == nil {
 			continue
 		}
-		switch value in object {
+		#partial switch value in object {
 		case ^Sphere:
 			value.x = entry.position.x
 			value.y = entry.position.y
@@ -2317,7 +2317,7 @@ Editor_Snapshot :: struct {
 }
 
 editor_entry_transform_edited :: proc(entry: ^Inspector_Entry, object: GameObjectPtr) -> bool {
-	switch value in object {
+	#partial switch value in object {
 	case ^Sphere:
 		return entry.position != rl.Vector3{value.x, value.y, value.z} ||
 			entry.rotation_degrees != value.rotation ||

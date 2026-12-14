@@ -814,7 +814,7 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 	selected_material := material
 
 	if selected_material == nil {
-		switch selected_object in object {
+		#partial switch selected_object in object {
 		case ^Sphere:
 			selected_material = &selected_object.mat
 		case ^Surface:

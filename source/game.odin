@@ -322,6 +322,9 @@ cone_count: int
 cubes: [SCENE_MAX_PER_KIND]Cube
 cube_count: int
 
+meshes: [SCENE_MAX_PER_KIND]Mesh
+mesh_count: int
+
 // only the first light_count entries of lights are live sources.
 // init_scene_objects writes the default source of the first scene.
 lights: [SCENE_MAX_PER_KIND]Light
@@ -390,6 +393,8 @@ init_scene_objects :: proc() {
 		{},
 	}
 	cube_count = 1
+
+	mesh_count = 0
 
 	surfaces[0] = {
 		{0, 0, -1},
@@ -598,6 +603,10 @@ game_release_module_resources :: proc() {
 	for &cone in cones[:cone_count] {
 		material_unbind_texture(&cone.mat)
 	}
+	for &mesh in meshes[:mesh_count] {
+		material_unbind_texture(&mesh.mat)
+		mesh_free_data(&mesh)
+	}
 
 	for face in Cube_Face {
 		material_unbind_texture(&skybox[face])
@@ -641,12 +650,13 @@ game_hot_reloaded :: proc(old: rawptr) {
 	scene_log(
 		.INFO,
 		fmt.tprintf(
-			"scene compiled: %d spheres, %d surfaces, %d triangles, %d cubes, %d cones",
+			"scene compiled: %d spheres, %d surfaces, %d triangles, %d cubes, %d cones, %d meshes",
 			sphere_count,
 			surface_count,
 			triangle_count,
 			cube_count,
 			cone_count,
+			mesh_count,
 		),
 	)
 
