@@ -941,45 +941,6 @@ inspector_delete_draft_light :: proc(index: int) {
 	}
 }
 
-// drop every draft, the selection, and the hover state. the preset
-// apply path calls this after the live scene changes, so no draft
-// entry points at an object of the old preset. the light drafts
-// resync from the live list on next use.
-inspector_reset_for_scene :: proc() {
-	gizmo_reset()
-
-	for &entry in inspector_entries {
-		if entry.initialized {
-			material_editor_drop_material(&entry.material)
-		}
-		entry = {}
-	}
-
-	inspector_selected_kind = .SPHERE
-	inspector_selected_index = 0
-	inspector_has_selection = false
-	inspector_selected_is_light = false
-	inspector_selected_light_index = 0
-	inspector_scene_hover_valid = false
-	inspector_scene_hover_is_light = false
-	inspector_list_hover_valid = false
-	inspector_list_hover_is_light = false
-
-	inspector_pending_op_valid = false
-	inspector_pending_op_add = false
-	inspector_pending_op_kind = .SPHERE
-	inspector_pending_op_index = 0
-	if inspector_pending_mesh_valid {
-		mesh_free_data(&inspector_pending_mesh)
-	}
-	inspector_pending_mesh = {}
-	inspector_pending_mesh_valid = false
-
-	inspector_draft_lights = {}
-	inspector_draft_light_count = 0
-	inspector_lights_draft_ready = false
-}
-
 // reset all inspector and gizmo state. the integrator calls this from the gui shutdown path, for example beside gui_shutdown.
 inspector_shutdown :: proc() {
 	gizmo_reset()

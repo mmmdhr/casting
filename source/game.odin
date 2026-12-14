@@ -335,9 +335,11 @@ surface_count: int
 
 scene_initialized: bool
 
-// the scene presets. the ocean preset is the first scene. the tea
-// party preset holds the teapot mesh and a ring of yellow spheres.
-// the empty preset holds no objects and keeps the default light.
+// the scene presets. the preset files in assets/scenes are the
+// source of truth. each file also holds render settings, so a
+// preset load resets the camera and settings to the file values.
+// the files were generated with the default settings, so a preset
+// load gives the default camera and settings back.
 Scene_Preset :: enum {
 	OCEAN,
 	TEA_PARTY,
@@ -345,13 +347,6 @@ Scene_Preset :: enum {
 }
 
 current_scene_preset: Scene_Preset = .OCEAN
-
-TEAPOT_PATH :: "assets/utah_teapot.obj"
-TEA_PARTY_SPHERE_COUNT :: 8
-TEA_PARTY_RING_RADIUS :: 3.2
-TEA_PARTY_SPHERE_RADIUS :: 0.35
-TEA_PARTY_SPHERE_Z :: 0.9
-TEA_PARTY_TEAPOT_SCALE :: 0.6
 
 scene_preset_name :: proc(preset: Scene_Preset) -> string {
 	switch preset {
@@ -366,9 +361,7 @@ scene_preset_name :: proc(preset: Scene_Preset) -> string {
 	return "Ocean"
 }
 
-// the binary preset files. the ocean and tea party presets load
-// from these paths in the final build. the empty path names the
-// same layout for one zero object scene file.
+// the binary preset file of each preset.
 scene_preset_path :: proc(preset: Scene_Preset) -> string {
 	switch preset {
 	case .OCEAN:
@@ -382,228 +375,48 @@ scene_preset_path :: proc(preset: Scene_Preset) -> string {
 	return "assets/scenes/ocean.bin"
 }
 
-// free the owned memory of every live object and clear the counts.
-// the caller must not run this while a render job reads the scene.
-clear_scene_objects :: proc() {
-	for i in 0 ..< sphere_count {
-		material_unbind_texture(&spheres[i].mat)
-		spheres[i] = {}
-	}
-	for i in 0 ..< surface_count {
-		material_unbind_texture(&surfaces[i].mat)
-		surfaces[i] = {}
-	}
-	for i in 0 ..< triangle_count {
-		material_unbind_texture(&triangles[i].mat)
-		triangles[i] = {}
-	}
-	for i in 0 ..< cone_count {
-		material_unbind_texture(&cones[i].mat)
-		cones[i] = {}
-	}
-	for i in 0 ..< cube_count {
-		material_unbind_texture(&cubes[i].mat)
-		cubes[i] = {}
-	}
-	for i in 0 ..< mesh_count {
-		material_unbind_texture(&meshes[i].mat)
-		mesh_free_data(&meshes[i])
-		meshes[i] = {}
-	}
-
-	triangles[0] = {}
-	triangle_count = 0
-	sphere_count = 0
-	cone_count = 0
-	cube_count = 0
-	mesh_count = 0
-	surface_count = 0
-	lights = {}
-	light_count = 0
+// load one preset file and queue it for the idle apply path. this
+// proc is the single preset load point. the gui apply path calls
+// it only while no render job is active. a bad file changes
+// nothing and the loader logs why. the caller sets the current
+// preset only after the queued scene goes live.
+load_preset_scene :: proc(preset: Scene_Preset) -> bool {
+	return scene_file_load_path(scene_preset_path(preset))
 }
 
-// fill the arrays with the ocean scene. a fixed array literal
-// needs every entry, so the defaults live here instead. the caller
-// clears the old scene first and binds the textures after the fill.
-fill_ocean_scene :: proc() {
-	triangles[0] = {}
-	triangle_count = 1
-
-	spheres[0] = {
-		{0, 0, -0.16},
-		{phong_exp = 1000, reflectivity = 0.03, shader = Texture_Shader{}},
-		1,
-		{8, -16, -10},
-		.ORTHOGRAPHIC,
-		{},
-	}
-	spheres[1] = {
-		{0, 2.2, -0.34},
-		{phong_exp = 100, reflectivity = 0.02, shader = Texture_Shader{}},
-		1,
-		{-7, 5, 12},
-		.ORTHOGRAPHIC,
-		{},
-	}
-	spheres[2] = {
-		{0, 4.4, -0.48},
-		{phong_exp = 200, reflectivity = 0, shader = Texture_Shader{}},
-		1,
-		{10, -4, 25},
-		.ORTHOGRAPHIC,
-		{},
-	}
-	sphere_count = 3
-
-	cones[0] = {
-		{0, -2, -1.22},
-		{phong_exp = 60, reflectivity = 0, shader = Checkerboard_Shader{rl.ORANGE, rl.BROWN, 6, {0, 0}, .EQUIRECTANGULAR, {1, 1}}},
-		0.7,
-		1.5,
-		{8, -12, 0},
-		{},
-	}
-	cone_count = 1
-
-	cubes[0] = {
-		{0, -4, -0.48},
-		{
-			phong_exp = 60,
-			reflectivity = 0,
-			shader = Checkerboard_Shader{rl.GREEN, rl.DARKGREEN, 4, {0, 0}, .ORTHOGRAPHIC, {1, 1}},
-		},
-		{1.4, 1.4, 1.4},
-		{-6, 9, -10},
-		{},
-	}
-	cube_count = 1
-
-	mesh_count = 0
-
-	surfaces[0] = {
-		{0, 0, -1},
-		{phong_exp = 2000, reflectivity = 0.35, shader = Texture_Shader{}},
-		{0, 0, 1},
-		{},
-		{},
-	}
-	surface_count = 1
-
-	lights[0] = DirectionalLight{{0, 46, 145}, rl.WHITE, 0.6}
-	light_count = 1
-}
-
-// fill the arrays with the empty scene. no objects stay live. the
-// default directional light stays, so the empty scene is not black
-// when an object comes back. the background shows in the empty scene.
-fill_empty_scene :: proc() {
-	lights[0] = DirectionalLight{{0, 46, 145}, rl.WHITE, 0.6}
-	light_count = 1
-}
-
-// fill the arrays with the tea party scene. a bad teapot file leaves
-// a clear log error and no mesh. the spheres and lights stay live.
-fill_tea_party_scene :: proc(teapot_path: string = TEAPOT_PATH) {
-	mesh_count = 0
-
-	loaded, loaded_ok := obj_load_file(teapot_path)
-	if loaded_ok {
-		meshes[0].x, meshes[0].y, meshes[0].z = 0, 0, 0
-		meshes[0].mat = {phong_exp = 100, shader = Plain_Color_Shader{rl.RED}}
-		// the obj spout points along +x. a quarter turn about z puts
-		// the spout to the side of the default camera view.
-		meshes[0].rotation = {0, 0, 90}
-		meshes[0].scale = {TEA_PARTY_TEAPOT_SCALE, TEA_PARTY_TEAPOT_SCALE, TEA_PARTY_TEAPOT_SCALE}
-		meshes[0].verts = loaded.verts
-		meshes[0].uvs = loaded.uvs
-		meshes[0].norms = loaded.norms
-		meshes[0].faces = loaded.faces
-		mesh_count = 1
-	} else {
-		scene_log(.ERROR, fmt.tprintf("teapot load failed: %s (tea party keeps the spheres and lights)", teapot_path))
-	}
-
-	// the ring sits at the teapot height. the angles step evenly
-	// around the center, in the xy plane at fixed z. the half step
-	// offset keeps a sphere off the camera axis through the teapot.
-	for i in 0 ..< TEA_PARTY_SPHERE_COUNT {
-		angle := 2 * m.PI * (f32(i) + 0.5) / TEA_PARTY_SPHERE_COUNT
-		spheres[i].x = TEA_PARTY_RING_RADIUS * m.cos(angle)
-		spheres[i].y = TEA_PARTY_RING_RADIUS * m.sin(angle)
-		spheres[i].z = TEA_PARTY_SPHERE_Z
-		spheres[i].mat = {phong_exp = 100, shader = Plain_Color_Shader{rl.YELLOW}}
-		spheres[i].radius = TEA_PARTY_SPHERE_RADIUS
-		spheres[i].uv_projection = .ORTHOGRAPHIC
-	}
-	sphere_count = TEA_PARTY_SPHERE_COUNT
-
-	lights[0] = PointLight{{4, -5, 3}, rl.BLUE, 20}
-	lights[1] = PointLight{{4, 5, 3}, rl.RED, 20}
-	lights[2] = PointLight{{-5, 0, 4}, rl.GREEN, 20}
-	light_count = 3
-}
-
-// fill the arrays with the first scene once.
+// load the ocean preset once at startup. no render job runs yet,
+// so the decoded scene goes live at once. a missing or bad preset
+// file logs an error and leaves one default light, so the start
+// is not black and an object can come back later.
 init_scene_objects :: proc() {
 	if scene_initialized {
 		return
 	}
 
-	fill_ocean_scene()
 	current_scene_preset = .OCEAN
-	scene_initialized = true
-}
 
-// load one preset into the cleared live arrays. this proc is the
-// single preset load point. it holds the file path for the binary
-// scene loader. the binary branch replaces the constructor fills
-// below with one loader call for this path, and generates the
-// binary files from these fills. the empty preset stays a fill
-// here, because a zero object file may not pass the format rules.
-load_preset_scene :: proc(preset: Scene_Preset) {
-	path := scene_preset_path(preset)
-	_ = path
-
-	switch preset {
-	case .OCEAN:
-		fill_ocean_scene()
-	case .TEA_PARTY:
-		fill_tea_party_scene()
-	case .EMPTY:
-		fill_empty_scene()
+	path := scene_preset_path(.OCEAN)
+	data, loaded := read_entire_file(path)
+	if !loaded {
+		scene_log(.ERROR, fmt.tprintf("scene preset load failed: could not read %s", path))
+		lights[0] = DirectionalLight{{0, 46, 145}, rl.WHITE, 0.6}
+		light_count = 1
+		scene_initialized = true
+		return
 	}
-}
+	defer delete(data)
 
-// replace the live scene with one preset. the caller must not run
-// this while a render job reads the scene. the gui apply path runs
-// it only while the renderer is idle. the camera and the render
-// settings stay as they are. the ocean preset binds its textures.
-apply_scene_preset :: proc(preset: Scene_Preset) {
-	clear_scene_objects()
-	load_preset_scene(preset)
-
-	current_scene_preset = preset
-	scene_initialized = true
-
-	if preset == .OCEAN {
-		bind_all_textures()
+	decoded, message, decoded_ok := scene_file_decode(data)
+	if !decoded_ok {
+		scene_log(.ERROR, fmt.tprintf("scene preset load failed: %s (%s)", path, message))
+		lights[0] = DirectionalLight{{0, 46, 145}, rl.WHITE, 0.6}
+		light_count = 1
+		scene_initialized = true
+		return
 	}
 
-	compile_scene()
-	scene_log(
-		.INFO,
-		fmt.tprintf(
-			"scene preset applied: %s (%d spheres, %d surfaces, %d triangles, %d cubes, %d cones, %d meshes, %d lights)",
-			scene_preset_name(preset),
-			sphere_count,
-			surface_count,
-			triangle_count,
-			cube_count,
-			cone_count,
-			mesh_count,
-			light_count,
-		),
-	)
+	// the apply marks the scene initialized before it compiles.
+	scene_file_apply(decoded)
 }
 
 // the checkerboard shows only for a plain color with alpha below full.

@@ -6,125 +6,206 @@ package presets_test
 
 import game "../../source"
 import m "core:math"
-import rl "vendor:raylib"
+import "core:strings"
 import "core:testing"
+import rl "vendor:raylib"
 
-// the ocean fill must stay byte for byte the first scene defaults.
-check_ocean_preset :: proc(t: ^testing.T) {
-	game.clear_scene_objects()
-	game.fill_ocean_scene()
+// decode one preset file. the caller frees the scene.
+decode_preset :: proc(t: ^testing.T, path: string) -> (scene: game.Scene_Data, ok: bool) {
+	data, loaded := game.read_entire_file(path)
+	testing.expectf(t, loaded, "preset file must read: %s", path)
+	if !loaded {
+		return {}, false
+	}
+	defer delete(data)
 
-	testing.expect(t, game.triangle_count == 1, "ocean must hold one triangle")
-	testing.expect(t, game.sphere_count == 3, "ocean must hold three spheres")
-	testing.expect(t, game.cone_count == 1, "ocean must hold one cone")
-	testing.expect(t, game.cube_count == 1, "ocean must hold one cube")
-	testing.expect(t, game.mesh_count == 0, "ocean must hold no mesh")
-	testing.expect(t, game.surface_count == 1, "ocean must hold one surface")
-	testing.expect(t, game.light_count == 1, "ocean must hold one light")
+	decoded, message, decoded_ok := game.scene_file_decode(data)
+	testing.expectf(t, decoded_ok, "preset file must decode: %s (%s)", path, message)
+	return decoded, decoded_ok
+}
 
-	sphere0 := game.spheres[0]
+check_default_settings :: proc(t: ^testing.T, settings: game.Render_Settings) {
+	testing.expect(t, settings.background_mode == .SKYBOX, "preset settings must keep skybox mode")
+	testing.expect(t, settings.render_width == 400 && settings.render_height == 400, "preset settings must keep the default size")
+	testing.expect(t, settings.camera_origin == rl.Vector3{10, -0.1, 0}, "preset settings must keep the default camera origin")
+	testing.expect(t, settings.camera_rotation_degrees == 90, "preset settings must keep the default yaw")
+	testing.expect(t, settings.field_of_view_degrees == 60, "preset settings must keep the default fov")
+}
+
+check_ocean_file :: proc(t: ^testing.T) {
+	scene, ok := decode_preset(t, "assets/scenes/ocean.bin")
+	if !ok {
+		return
+	}
+	defer game.scene_data_free(&scene)
+
+	check_default_settings(t, scene.settings)
+	testing.expect(t, scene.triangle_count == 1, "ocean.bin must hold one triangle")
+	testing.expect(t, scene.sphere_count == 3, "ocean.bin must hold three spheres")
+	testing.expect(t, scene.cone_count == 1, "ocean.bin must hold one cone")
+	testing.expect(t, scene.cube_count == 1, "ocean.bin must hold one cube")
+	testing.expect(t, scene.mesh_count == 0, "ocean.bin must hold no mesh")
+	testing.expect(t, scene.surface_count == 1, "ocean.bin must hold one surface")
+	testing.expect(t, scene.light_count == 1, "ocean.bin must hold one light")
+
+	sphere0 := scene.spheres[0]
 	testing.expect(t, sphere0.x == 0 && sphere0.y == 0 && sphere0.z == -0.16, "ocean sphere 0 must keep its position")
 	testing.expect(t, sphere0.radius == 1, "ocean sphere 0 must keep its radius")
 	testing.expect(t, sphere0.rotation == rl.Vector3{8, -16, -10}, "ocean sphere 0 must keep its rotation")
 	testing.expect(t, sphere0.mat.phong_exp == 1000 && sphere0.mat.reflectivity == 0.03, "ocean sphere 0 must keep its material")
-	_, texture_ok := sphere0.mat.shader.(game.Texture_Shader)
-	testing.expect(t, texture_ok, "ocean sphere 0 must keep its texture shader")
 
-	sun, sun_ok := game.lights[0].(game.DirectionalLight)
+	want_texture_paths := [3]string{"assets/billiards_ball.png", "assets/smile.png", "assets/ball.png"}
+	for i in 0 ..< scene.sphere_count {
+		shader, shader_ok := scene.spheres[i].mat.shader.(game.Texture_Shader)
+		testing.expectf(t, shader_ok, "ocean sphere %d must be a texture shader", i)
+		testing.expect(t, shader.path == want_texture_paths[i], "ocean sphere textures must keep their paths")
+		testing.expect(t, len(shader.data) > 0, "ocean sphere textures must load pixels")
+	}
+
+	surface_shader, surface_ok := scene.surfaces[0].mat.shader.(game.Texture_Shader)
+	testing.expect(t, surface_ok, "ocean surface must be a texture shader")
+	testing.expect(t, surface_shader.path == "assets/water.png", "ocean surface must keep the water path")
+	testing.expect(t, surface_shader.normal_path == "assets/water_normal.png", "ocean surface must keep the normal path")
+
+	sun, sun_ok := scene.lights[0].(game.DirectionalLight)
 	testing.expect(t, sun_ok, "ocean light must be directional")
 	testing.expect(t, sun.rotation == rl.Vector3{0, 46, 145}, "ocean light rotation must keep its default")
 	testing.expect(t, sun.col == rl.WHITE && sun.intensity == 0.6, "ocean light must keep its default")
 }
 
-check_empty_preset :: proc(t: ^testing.T) {
-	game.clear_scene_objects()
-	game.fill_empty_scene()
+check_tea_party_file :: proc(t: ^testing.T) {
+	scene, ok := decode_preset(t, "assets/scenes/teaparty.bin")
+	if !ok {
+		return
+	}
+	defer game.scene_data_free(&scene)
 
-	testing.expect(t, game.triangle_count == 0, "empty must hold no triangle")
-	testing.expect(t, game.sphere_count == 0, "empty must hold no sphere")
-	testing.expect(t, game.cone_count == 0, "empty must hold no cone")
-	testing.expect(t, game.cube_count == 0, "empty must hold no cube")
-	testing.expect(t, game.mesh_count == 0, "empty must hold no mesh")
-	testing.expect(t, game.surface_count == 0, "empty must hold no surface")
-	testing.expect(t, game.light_count == 1, "empty must keep the default light")
+	check_default_settings(t, scene.settings)
+	testing.expect(t, scene.mesh_count == 1, "teaparty.bin must hold the teapot mesh")
+	testing.expect(t, scene.sphere_count == 8, "teaparty.bin must hold eight spheres")
+	testing.expect(t, scene.triangle_count == 0, "teaparty.bin must hold no triangle")
+	testing.expect(t, scene.cone_count == 0, "teaparty.bin must hold no cone")
+	testing.expect(t, scene.cube_count == 0, "teaparty.bin must hold no cube")
+	testing.expect(t, scene.surface_count == 0, "teaparty.bin must hold no surface")
+	testing.expect(t, scene.light_count == 3, "teaparty.bin must hold three lights")
 
-	_, sun_ok := game.lights[0].(game.DirectionalLight)
-	testing.expect(t, sun_ok, "empty light must be the default directional")
-
-	game.scene_initialized = true
-	game.compile_scene()
-	object, hit := game.cast_ray(game.render_settings.camera_origin, rl.Vector3{-1, 0, 0}, -1)
-	testing.expect(t, object == nil && hit.dist < 0, "an empty scene must miss every ray")
-}
-
-check_tea_party_preset :: proc(t: ^testing.T) {
-	game.clear_scene_objects()
-	game.fill_tea_party_scene()
-
-	testing.expect(t, game.mesh_count == 1, "tea party must hold the teapot mesh")
-	testing.expect(t, game.sphere_count == game.TEA_PARTY_SPHERE_COUNT, "tea party must hold the ring spheres")
-	testing.expect(t, game.triangle_count == 0, "tea party must hold no triangle")
-	testing.expect(t, game.cone_count == 0, "tea party must hold no cone")
-	testing.expect(t, game.cube_count == 0, "tea party must hold no cube")
-	testing.expect(t, game.surface_count == 0, "tea party must hold no surface")
-	testing.expect(t, game.light_count == 3, "tea party must hold three lights")
-
-	if game.mesh_count == 1 {
-		testing.expect(t, len(game.meshes[0].faces) == 3552, "teapot must hold all obj faces")
-		testing.expect(t, len(game.meshes[0].verts) == 1857, "teapot must hold all obj verts")
-		teapot_shader, shader_ok := game.meshes[0].mat.shader.(game.Plain_Color_Shader)
+	if scene.mesh_count == 1 {
+		mesh := scene.meshes[0]
+		testing.expect(t, mesh.source_path == "assets/utah_teapot.obj", "teapot must reference the obj asset path")
+		testing.expect(t, len(mesh.faces) == 3552, "teapot must hold all obj faces")
+		testing.expect(t, len(mesh.verts) == 1857, "teapot must hold all obj verts")
+		testing.expect(t, mesh.scale == rl.Vector3{0.6, 0.6, 0.6}, "teapot must keep its scale")
+		testing.expect(t, mesh.rotation == rl.Vector3{0, 0, 90}, "teapot must keep its profile rotation")
+		teapot_shader, shader_ok := mesh.mat.shader.(game.Plain_Color_Shader)
 		testing.expect(t, shader_ok && teapot_shader.color == rl.RED, "teapot must be plain red")
 	}
 
-	for i in 0 ..< game.sphere_count {
-		sphere := game.spheres[i]
+	for i in 0 ..< scene.sphere_count {
+		sphere := scene.spheres[i]
 		ring_radius := m.sqrt(sphere.x * sphere.x + sphere.y * sphere.y)
-		testing.expectf(t, m.abs(ring_radius - game.TEA_PARTY_RING_RADIUS) < 1e-4, "sphere %d must sit on the ring", i)
-		testing.expect(t, sphere.z == game.TEA_PARTY_SPHERE_Z, "ring spheres must sit at the teapot height")
-		testing.expect(t, sphere.radius == game.TEA_PARTY_SPHERE_RADIUS, "ring spheres must keep their radius")
-		sphere_shader, shader_ok := sphere.mat.shader.(game.Plain_Color_Shader)
-		testing.expect(t, shader_ok && sphere_shader.color == rl.YELLOW, "ring spheres must be plain yellow")
+		testing.expectf(t, m.abs(ring_radius - 3.2) < 1e-4, "sphere %d must sit on the ring", i)
+		testing.expect(t, sphere.z == 0.9, "ring spheres must sit at the teapot height")
+		testing.expect(t, sphere.radius == 0.35, "ring spheres must keep their radius")
+		testing.expect(t, sphere.mat.phong_exp == 100 && sphere.mat.reflectivity == 0, "ring spheres must keep their material values")
+		sphere_shader, shader_ok := sphere.mat.shader.(game.Texture_Shader)
+		testing.expectf(t, shader_ok, "sphere %d must be a texture shader", i)
+		testing.expect(t, sphere_shader.path == "assets/smile.png", "ring spheres must use the smile texture")
+		testing.expect(t, len(sphere_shader.data) > 0, "ring sphere textures must load pixels")
 	}
 
 	want_cols := [3]rl.Color{rl.BLUE, rl.RED, rl.GREEN}
-	for i in 0 ..< game.light_count {
-		point, point_ok := game.lights[i].(game.PointLight)
+	want_positions := [3]rl.Vector3{{4, -5, 3}, {4, 5, 3}, {-5, 0, 4}}
+	for i in 0 ..< scene.light_count {
+		point, point_ok := scene.lights[i].(game.PointLight)
 		testing.expectf(t, point_ok, "tea party light %d must be a point light", i)
 		testing.expect(t, point.col == want_cols[i], "tea party lights must be blue, red, green")
+		testing.expect(t, point.x == want_positions[i].x && point.y == want_positions[i].y && point.z == want_positions[i].z, "tea party point lights must keep their positions")
 		testing.expect(t, point.intensity == 20, "tea party point lights must keep the point default intensity")
 	}
+}
 
-	game.scene_initialized = true
+check_empty_file :: proc(t: ^testing.T) {
+	scene, ok := decode_preset(t, "assets/scenes/empty.bin")
+	if !ok {
+		return
+	}
+	defer game.scene_data_free(&scene)
+
+	check_default_settings(t, scene.settings)
+	testing.expect(t, scene.triangle_count == 0, "empty.bin must hold no triangle")
+	testing.expect(t, scene.sphere_count == 0, "empty.bin must hold no sphere")
+	testing.expect(t, scene.cone_count == 0, "empty.bin must hold no cone")
+	testing.expect(t, scene.cube_count == 0, "empty.bin must hold no cube")
+	testing.expect(t, scene.mesh_count == 0, "empty.bin must hold no mesh")
+	testing.expect(t, scene.surface_count == 0, "empty.bin must hold no surface")
+	testing.expect(t, scene.light_count == 1, "empty.bin must keep the default light")
+
+	_, sun_ok := scene.lights[0].(game.DirectionalLight)
+	testing.expect(t, sun_ok, "empty light must be the default directional")
+}
+
+check_live_apply_ocean :: proc(t: ^testing.T) {
+	testing.expect(t, game.scene_file_load_path("assets/scenes/ocean.bin"), "ocean.bin must queue")
+	testing.expect(t, game.scene_file_apply_pending(), "the queued ocean scene must apply")
+
+	testing.expect(t, game.sphere_count == 3, "live ocean must hold three spheres")
+	testing.expect(t, game.mesh_count == 0, "live ocean must hold no mesh")
+	testing.expect(t, game.light_count == 1, "live ocean must hold one light")
+	sphere0 := game.spheres[0]
+	testing.expect(t, sphere0.x == 0 && sphere0.y == 0 && sphere0.z == -0.16, "live ocean sphere 0 must keep its position")
+	testing.expect(t, sphere0.radius == 1, "live ocean sphere 0 must keep its radius")
+	shader, shader_ok := sphere0.mat.shader.(game.Texture_Shader)
+	testing.expect(t, shader_ok && shader.path == "assets/billiards_ball.png", "live ocean sphere 0 must keep its texture path")
+	testing.expect(t, game.render_settings.camera_origin == rl.Vector3{10, -0.1, 0}, "live ocean must keep the default camera")
+
 	game.compile_scene()
-	object, hit := game.cast_ray(rl.Vector3{10, 0, 0.9}, rl.Vector3{-1, 0, 0}, -1)
-	testing.expect(t, object != nil && hit.dist > 0, "a ray at the teapot must hit the tea party scene")
+	object, hit := game.cast_ray(game.render_settings.camera_origin, rl.Vector3{-1, 0, 0}, -1)
+	testing.expect(t, object != nil && hit.dist > 0, "live ocean must hit from the default camera")
 }
 
-check_tea_party_bad_teapot :: proc(t: ^testing.T) {
-	game.clear_scene_objects()
-	game.fill_tea_party_scene("assets/no_such_teapot.obj")
+check_bad_teapot_bytes :: proc(t: ^testing.T) {
+	spheres_before := game.sphere_count
 
-	testing.expect(t, game.mesh_count == 0, "a bad teapot path must leave no mesh")
-	testing.expect(t, game.sphere_count == game.TEA_PARTY_SPHERE_COUNT, "a bad teapot path must keep the spheres")
-	testing.expect(t, game.light_count == 3, "a bad teapot path must keep the lights")
+	data, loaded := game.read_entire_file("assets/scenes/teaparty.bin")
+	testing.expect(t, loaded, "teaparty.bin must read for the bad path patch")
+	if !loaded {
+		return
+	}
+	defer delete(data)
+
+	offset := strings.index(string(data), "assets/utah_teapot.obj")
+	testing.expect(t, offset >= 0, "teaparty.bin must store the obj path")
+	if offset < 0 {
+		return
+	}
+	bad_path := "assets/nope_teapot.obj"
+	for i in 0 ..< len(bad_path) {
+		data[offset + i] = bad_path[i]
+	}
+
+	decoded, message, decoded_ok := game.scene_file_decode(data)
+	testing.expect(t, !decoded_ok, "a missing teapot obj must fail the decode")
+	testing.expect(t, strings.contains(message, "could not load obj file"), "the decode error must name the obj load")
+	testing.expect(t, game.sphere_count == spheres_before, "a failed decode must not touch the live scene")
+	_ = decoded
 }
 
-check_preset_apply_and_inspector_reset :: proc(t: ^testing.T) {
-	game.clear_scene_objects()
-	game.fill_ocean_scene()
-	game.inspector_select(.SPHERE, 0)
-	testing.expect(t, game.inspector_has_selection, "test setup must select a sphere")
-	game.inspector_reset_for_scene()
-	testing.expect(t, !game.inspector_has_selection, "the reset must clear the selection")
-	testing.expect(t, !game.inspector_entries[0].initialized, "the reset must drop the drafts")
-
-	game.apply_scene_preset(.EMPTY)
-	testing.expect(t, game.current_scene_preset == .EMPTY, "apply must store the empty preset")
-	testing.expect(t, game.sphere_count == 0 && game.light_count == 1, "apply empty must swap the live scene")
-
-	game.apply_scene_preset(.TEA_PARTY)
-	testing.expect(t, game.current_scene_preset == .TEA_PARTY, "apply must store the tea party preset")
-	testing.expect(t, game.mesh_count == 1 && game.sphere_count == game.TEA_PARTY_SPHERE_COUNT, "apply tea party must swap the live scene")
+// free the owned parts of the live scene after the apply phase.
+free_live_scene :: proc() {
+	for i in 0 ..< game.sphere_count {
+		game.material_unbind_texture(&game.spheres[i].mat)
+	}
+	for i in 0 ..< game.surface_count {
+		game.material_unbind_texture(&game.surfaces[i].mat)
+	}
+	for i in 0 ..< game.mesh_count {
+		game.material_unbind_texture(&game.meshes[i].mat)
+		game.mesh_free_data(&game.meshes[i])
+	}
+	game.sphere_count = 0
+	game.surface_count = 0
+	game.mesh_count = 0
+	game.light_count = 0
 }
 
 // one test on purpose. the runner uses threads, and every check here
@@ -132,11 +213,11 @@ check_preset_apply_and_inspector_reset :: proc(t: ^testing.T) {
 @(test)
 test_scene_presets :: proc(t: ^testing.T) {
 	defer game.clear_scene_log()
-	defer game.clear_scene_objects()
+	defer free_live_scene()
 
-	check_ocean_preset(t)
-	check_empty_preset(t)
-	check_tea_party_preset(t)
-	check_tea_party_bad_teapot(t)
-	check_preset_apply_and_inspector_reset(t)
+	check_ocean_file(t)
+	check_tea_party_file(t)
+	check_empty_file(t)
+	check_live_apply_ocean(t)
+	check_bad_teapot_bytes(t)
 }

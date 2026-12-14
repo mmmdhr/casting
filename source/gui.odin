@@ -23,6 +23,10 @@ gui_draft_viewport_mode: Viewport_Mode
 gui_draft_scene_preset: Scene_Preset = .OCEAN
 gui_requested_scene_preset: Scene_Preset = .OCEAN
 gui_scene_preset_requested: bool
+// true while the requested preset file waits in the scene load
+// queue. the current preset changes only when the queued scene
+// goes live on the idle apply path.
+gui_preset_apply_pending: bool
 gui_text_input_active: bool
 gui_font: rl.Font
 gui_font_is_custom: bool
@@ -1091,6 +1095,7 @@ gui_init :: proc() {
 	gui_draft_scene_preset = current_scene_preset
 	gui_requested_scene_preset = current_scene_preset
 	gui_scene_preset_requested = false
+	gui_preset_apply_pending = false
 	gui_text_input_active = false
 	gui_resize_requested = false
 	gui_inspector_apply_failed = false
@@ -1513,24 +1518,31 @@ gui_apply_pending_settings :: proc() {
 	// values, and the render restarts with the loaded settings.
 	if scene_file_apply_pending() {
 		scene_file_sync_gui_settings()
+		if gui_preset_apply_pending {
+			gui_preset_apply_pending = false
+			current_scene_preset = gui_requested_scene_preset
+			gui_draft_scene_preset = current_scene_preset
+			scene_log(.INFO, fmt.tprintf("scene preset applied: %s", scene_preset_name(current_scene_preset)))
+		}
 		apply_render_settings(render_settings)
 		return
 	}
 
-	// the preset swap runs only here, while no render job is active.
-	// the inspector drafts go away with the old scene. the camera and
-	// the render settings stay as they are.
+	// the preset load runs only here, while no render job is active.
+	// it queues the preset file. the block above applies it on a
+	// later idle frame and resets the inspector drafts. a file that
+	// does not load leaves the live scene and the current preset.
 	if gui_scene_preset_requested {
 		gui_scene_preset_requested = false
-		if gui_requested_scene_preset != current_scene_preset {
-			inspector_reset_for_scene()
-			gui_inspector_apply_failed = false
-			apply_scene_preset(gui_requested_scene_preset)
+		if gui_requested_scene_preset != current_scene_preset && !gui_preset_apply_pending {
+			if load_preset_scene(gui_requested_scene_preset) {
+				gui_preset_apply_pending = true
+			} else {
+				gui_draft_scene_preset = current_scene_preset
+			}
+		} else if !gui_preset_apply_pending {
 			gui_draft_scene_preset = current_scene_preset
-			apply_render_settings(gui_combined_settings())
-			return
 		}
-		gui_draft_scene_preset = current_scene_preset
 	}
 
 	if gui_resize_requested {
