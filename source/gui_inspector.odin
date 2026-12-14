@@ -550,6 +550,7 @@ inspector_add_mesh_object :: proc(data: Mesh) -> (object_index: int, ok: bool) {
 	value.x, value.y, value.z = position.x, position.y, position.z
 	value.mat = {phong_exp = 100, shader = Plain_Color_Shader{rl.PURPLE}}
 	value.scale = {1, 1, 1}
+	value.source_path = parsed.source_path
 	value.verts = parsed.verts
 	value.uvs = parsed.uvs
 	value.norms = parsed.norms
@@ -2144,6 +2145,9 @@ inspector_draw :: proc() {
 				if file_picker_open_for_obj(inspector_obj_path_buffer[:]) && file_picker_draw() {
 					obj_path_text := string(inspector_obj_path_buffer[:inspector_obj_path_length])
 					parsed_mesh, parsed_ok := obj_load_file(obj_path_text)
+					if parsed_ok {
+						parsed_mesh.source_path = strings.clone(obj_path_text)
+					}
 					if !parsed_ok {
 						scene_log(.ERROR, fmt.tprintf("obj load failed: %s", obj_path_text))
 					} else if inspector_queue_add_mesh(parsed_mesh) {

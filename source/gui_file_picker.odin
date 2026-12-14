@@ -32,6 +32,8 @@ FILE_PICKER_STATUS_BUFFER_SIZE :: 256
 File_Picker_Kind :: enum {
 	IMAGE,
 	OBJ,
+	SCENE,
+	SCENE_SAVE,
 }
 
 File_Picker_Entry :: struct {
@@ -314,6 +316,23 @@ file_picker_join :: proc(dir_text, name: string) -> string {
 	return strings.to_string(b)
 }
 
+// the scene picker has no owner material. the buffer address
+// and is_save tell its result apart from other picks.
+file_picker_open_for_scene :: proc(buffer: []u8, is_save: bool) -> bool {
+	s := &file_picker_state
+
+	want_kind := File_Picker_Kind.SCENE_SAVE if is_save else File_Picker_Kind.SCENE
+	if !s.open || s.kind != want_kind {
+		return false
+	}
+
+	if len(s.dest_buffer) == 0 || len(buffer) == 0 {
+		return false
+	}
+
+	return &s.dest_buffer[0] == &buffer[0]
+}
+
 // open starts the platform picker for one path buffer.
 // the native backend opens the SDL3 dialog. the web backend
 // opens the builtin browser in this file.
@@ -324,6 +343,16 @@ file_picker_open :: proc(material: ^Material, buffer: []u8, length: ^int, initia
 // open_obj starts the picker for one obj path buffer.
 file_picker_open_obj :: proc(buffer: []u8, length: ^int, initial_path: string) {
 	file_picker_backend_open_kind(nil, buffer, length, initial_path, .OBJ)
+}
+
+// open_scene starts the load picker for one scene path buffer.
+file_picker_open_scene :: proc(buffer: []u8, length: ^int, initial_path: string) {
+	file_picker_backend_open_kind(nil, buffer, length, initial_path, .SCENE)
+}
+
+// open_scene_save starts the save picker for one scene path buffer.
+file_picker_open_scene_save :: proc(buffer: []u8, length: ^int, initial_path: string) {
+	file_picker_backend_open_kind(nil, buffer, length, initial_path, .SCENE_SAVE)
 }
 
 file_picker_builtin_open :: proc(material: ^Material, buffer: []u8, length: ^int, initial_path: string) {
@@ -390,6 +419,10 @@ file_picker_is_obj_name :: proc(name: string) -> bool {
 	return file_picker_has_suffix(name, ".obj")
 }
 
+file_picker_is_scene_name :: proc(name: string) -> bool {
+	return file_picker_has_suffix(name, SCENE_FILE_EXTENSION)
+}
+
 file_picker_navigate_to :: proc(dir_text: string) {
 	s := &file_picker_state
 	next := file_picker_absolute_dir(dir_text)
@@ -440,7 +473,14 @@ file_picker_refresh :: proc() {
 
 		is_dir := rl.DirectoryExists(list.paths[i])
 
-		show_name := file_picker_is_obj_name(name) if s.kind == .OBJ else file_picker_is_image_name(name)
+		show_name := file_picker_is_image_name(name)
+		switch s.kind {
+		case .OBJ:
+			show_name = file_picker_is_obj_name(name)
+		case .SCENE, .SCENE_SAVE:
+			show_name = file_picker_is_scene_name(name)
+		case .IMAGE:
+		}
 		if !is_dir && !show_name {
 			continue
 		}
@@ -615,7 +655,14 @@ file_picker_builtin_draw :: proc() -> bool {
 	}
 
 	if len(s.entries) == 0 && goto_dir == "" && !chosen {
-		empty_text := "No folders or OBJ files" if s.kind == .OBJ else "No folders or image files"
+		empty_text := "No folders or image files"
+		switch s.kind {
+		case .OBJ:
+			empty_text = "No folders or OBJ files"
+		case .SCENE, .SCENE_SAVE:
+			empty_text = "No folders or scene files"
+		case .IMAGE:
+		}
 		gui_label_row(gui_next_auto_id("file-picker-empty"), empty_text)
 	}
 

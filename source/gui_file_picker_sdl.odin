@@ -58,6 +58,30 @@ file_picker_sdl_show_open_dialog :: proc "c" (
 
 file_dialog_opener: file_dialog_open_proc = file_picker_sdl_show_open_dialog
 
+// the save dialog call has the same shape minus allow_many.
+// a scene save uses it through this variable, like the open dialog.
+file_dialog_save_proc :: proc "c" (
+	callback: sdl3.DialogFileCallback,
+	userdata: rawptr,
+	window: ^sdl3.Window,
+	filters: [^]sdl3.DialogFileFilter,
+	nfilters: c.int,
+	default_location: cstring,
+)
+
+file_picker_sdl_show_save_dialog :: proc "c" (
+	callback: sdl3.DialogFileCallback,
+	userdata: rawptr,
+	window: ^sdl3.Window,
+	filters: [^]sdl3.DialogFileFilter,
+	nfilters: c.int,
+	default_location: cstring,
+) {
+	sdl3.ShowSaveFileDialog(callback, userdata, window, filters, nfilters, default_location)
+}
+
+file_dialog_save_opener: file_dialog_save_proc = file_picker_sdl_show_save_dialog
+
 // result strings are cloned in the dialog callback. that
 // thread has no gui context, so they use the default
 // context allocator. all frees of them use it too.
@@ -71,9 +95,10 @@ file_picker_sdl_init_calls: int
 
 // the filter list must stay valid until the callback runs.
 // it lives at file scope for that reason.
-file_picker_filters := [2]sdl3.DialogFileFilter{
+file_picker_filters := [3]sdl3.DialogFileFilter{
 	{name = "Images", pattern = "png;jpg;jpeg"},
 	{name = "OBJ models", pattern = "obj"},
+	{name = "Casting scenes", pattern = "casting"},
 }
 
 // ensure_init inits only the SDL events subsystem, once.
@@ -233,7 +258,29 @@ file_picker_backend_open_kind :: proc(material: ^Material, buffer: []u8, length:
 		s.default_location = strings.clone_to_cstring(file_picker_dir_of(initial_path), file_picker_sdl_alloc())
 	}
 
-	filter_index := 1 if kind == .OBJ else 0
+	filter_index := 0
+	switch kind {
+	case .IMAGE:
+		filter_index = 0
+	case .OBJ:
+		filter_index = 1
+	case .SCENE, .SCENE_SAVE:
+		filter_index = 2
+	}
+
+	if kind == .SCENE_SAVE {
+		file_dialog_save_opener(
+			file_picker_sdl_callback,
+			&file_picker_state,
+			nil,
+			&file_picker_filters[filter_index],
+			1,
+			s.default_location,
+		)
+
+		return
+	}
+
 	file_dialog_opener(
 		file_picker_sdl_callback,
 		&file_picker_state,

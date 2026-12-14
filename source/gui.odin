@@ -1322,6 +1322,18 @@ gui_draw :: proc() {
 			picture_take()
 		}
 
+		// the scene buttons save and load the live scene as one
+		// binary file. a load waits for the idle apply path below.
+		gui_row_begin(orui.to_id("settings-scene-row"))
+		if gui_button(orui.to_id("settings-save-scene"), "Save scene") {
+			scene_file_save_clicked()
+		}
+		if gui_button(orui.to_id("settings-load-scene"), "Load scene") {
+			scene_file_load_clicked()
+		}
+		gui_row_end()
+		scene_file_picker_draw()
+
 		gui_label_row(orui.to_id("settings-camera-position-label"), "Camera position")
 
 		gui_float_slider("X", &gui_draft_settings.camera_origin.x, -20, 20)
@@ -1462,6 +1474,15 @@ gui_apply_pending_settings :: proc() {
 		deferred_settings := g_deferred_render_settings
 		g_deferred_render_settings_valid = false
 		apply_render_settings(deferred_settings)
+		return
+	}
+
+	// a loaded scene replaces the live scene only here, while no
+	// render job reads it. the gui draft then syncs to the file
+	// values, and the render restarts with the loaded settings.
+	if scene_file_apply_pending() {
+		scene_file_sync_gui_settings()
+		apply_render_settings(render_settings)
 		return
 	}
 

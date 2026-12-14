@@ -4,6 +4,7 @@ import "core:image"
 import m "core:math"
 import l "core:math/linalg"
 import "core:mem"
+import "core:strings"
 import rl "vendor:raylib"
 
 // the png and jpeg loaders register at package start.
@@ -51,6 +52,9 @@ Texture_Shader :: struct {
 	normal_strength:             f32,
 	uv_scale:                    rl.Vector2,
 	filter:                      Texture_Filter,
+	// owned source paths. a scene file stores the paths, not the pixels.
+	path:                        string,
+	normal_path:                 string,
 }
 
 Shader :: union {
@@ -251,6 +255,8 @@ texture_shader_bind :: proc(shader: ^Texture_Shader, path: cstring) -> bool {
 
 	delete(shader.data)
 	delete(shader.normal_data)
+	delete(shader.path)
+	delete(shader.normal_path)
 
 	shader^ = Texture_Shader{
 		width     = w,
@@ -258,6 +264,7 @@ texture_shader_bind :: proc(shader: ^Texture_Shader, path: cstring) -> bool {
 		data      = data,
 		uv_scale  = {1, 1},
 		filter    = .NEAREST,
+		path      = strings.clone(string(path)),
 	}
 	return true
 }
@@ -280,11 +287,13 @@ texture_shader_bind_normal_map :: proc(
 	}
 
 	delete(shader.normal_data)
+	delete(shader.normal_path)
 
 	shader.normal_width = w
 	shader.normal_height = h
 	shader.normal_data = data
 	shader.normal_strength = m.max(0, strength)
+	shader.normal_path = strings.clone(string(path))
 	return true
 }
 
@@ -330,6 +339,8 @@ texture_shader_unbind :: proc(shader: ^Texture_Shader) {
 
 	delete(shader.data)
 	delete(shader.normal_data)
+	delete(shader.path)
+	delete(shader.normal_path)
 	shader^ = Texture_Shader{}
 }
 

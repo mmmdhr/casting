@@ -79,6 +79,8 @@ Mesh :: struct {
 	rotation:        rl.Vector3,
 	scale:           rl.Vector3,
 	rotation_matrix: l.Matrix3f32,
+	// owned obj source path. a scene file stores the path, not the lists.
+	source_path:     string,
 	verts:           [dynamic]rl.Vector3,
 	uvs:             [dynamic]rl.Vector2,
 	norms:           [dynamic]rl.Vector3,
@@ -565,10 +567,12 @@ mesh_free_data :: proc(mesh: ^Mesh) {
 	if mesh.faces != nil {
 		delete(mesh.faces)
 	}
+	delete(mesh.source_path)
 	mesh.verts = nil
 	mesh.uvs = nil
 	mesh.norms = nil
 	mesh.faces = nil
+	mesh.source_path = ""
 }
 
 mesh_world_pos :: proc(mesh: Mesh, local: rl.Vector3) -> rl.Vector3 {

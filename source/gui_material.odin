@@ -1292,6 +1292,18 @@ material_editor_apply_slot :: proc(slot: ^Material_Editor_Slot) -> bool {
 				normal_map_strength = draft.normal_map_strength
 			}
 
+			// a scene file stores the source paths, not the pixels.
+			texture_path_text: string
+			if draft.has_loaded_texture {
+				texture_path_text = string(draft.texture_source_path_buffer[:draft.texture_source_path_length])
+			} else {
+				texture_path_text = string(draft.texture_path_buffer[:draft.texture_path_length])
+			}
+			normal_path_text: string
+			if draft.has_loaded_normal_map {
+				normal_path_text = string(draft.normal_map_source_path_buffer[:draft.normal_map_source_path_length])
+			}
+
 			material_editor_unbind_current_texture(material)
 			material.shader = Texture_Shader {
 				width           = base_texture_width,
@@ -1305,7 +1317,9 @@ material_editor_apply_slot :: proc(slot: ^Material_Editor_Slot) -> bool {
 					draft.texture_coordinate_scale_x,
 					draft.texture_coordinate_scale_y,
 				},
-				filter = draft.texture_filter,
+				filter          = draft.texture_filter,
+				path            = strings.clone(texture_path_text),
+				normal_path     = strings.clone(normal_path_text),
 			}
 		}
 
