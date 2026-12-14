@@ -22,10 +22,12 @@ Inspector_Kind :: enum {
 	CONE,
 	TRIANGLE,
 	SURFACE,
+	MESH,
 }
 
-INSPECTOR_OBJECT_COUNT :: 5 * SCENE_MAX_PER_KIND
-INSPECTOR_KIND_ORDER :: [5]Inspector_Kind{.SPHERE, .CUBE, .CONE, .TRIANGLE, .SURFACE}
+INSPECTOR_OBJECT_COUNT :: 6 * SCENE_MAX_PER_KIND
+INSPECTOR_KIND_ORDER :: [6]Inspector_Kind{.SPHERE, .CUBE, .CONE, .TRIANGLE, .SURFACE, .MESH}
+INSPECTOR_OBJ_PATH_BUFFER_SIZE :: 512
 INSPECTOR_COLLAPSED_HEIGHT :: 88
 INSPECTOR_OUTLINE_POINT_COUNT :: 160
 
@@ -45,6 +47,7 @@ Inspector_Entry :: struct {
 	cone_radius:       f32,
 	cone_height:       f32,
 	cube_size:         rl.Vector3,
+	mesh_scale:        rl.Vector3,
 	surface_direction: rl.Vector3,
 	triangle_positions: [3]rl.Vector3,
 	material:          Material,
@@ -88,6 +91,13 @@ inspector_pending_op_valid: bool
 inspector_pending_op_add: bool
 inspector_pending_op_kind: Inspector_Kind
 inspector_pending_op_index: int
+inspector_pending_mesh: Mesh
+inspector_pending_mesh_valid: bool
+
+// the last obj pick. the picker writes the path here, then
+// the load path parses the file on the gui thread.
+inspector_obj_path_buffer: [INSPECTOR_OBJ_PATH_BUFFER_SIZE]u8
+inspector_obj_path_length: int
 
 // one draft copy of one light source. the color components hold the
 // draft color as floats, so each slider keeps its own stable address.
@@ -118,6 +128,8 @@ inspector_kind_name :: proc(kind: Inspector_Kind) -> string {
 		return "triangle"
 	case .SURFACE:
 		return "surface"
+	case .MESH:
+		return "mesh"
 	}
 	return "object"
 }
@@ -136,6 +148,8 @@ inspector_kind_display_name :: proc(kind: Inspector_Kind) -> string {
 		return "Triangle"
 	case .SURFACE:
 		return "Surface"
+	case .MESH:
+		return "Mesh"
 	}
 	return "Object"
 }
@@ -152,6 +166,8 @@ inspector_kind_count :: proc(kind: Inspector_Kind) -> int {
 		return triangle_count
 	case .SURFACE:
 		return surface_count
+	case .MESH:
+		return mesh_count
 	}
 	return 0
 }
@@ -168,6 +184,8 @@ inspector_kind_count_pointer :: proc(kind: Inspector_Kind) -> ^int {
 		return &triangle_count
 	case .SURFACE:
 		return &surface_count
+	case .MESH:
+		return &mesh_count
 	}
 	return nil
 }
@@ -186,6 +204,8 @@ inspector_entry_index :: proc(kind: Inspector_Kind, object_index: int) -> int {
 		return 3 * SCENE_MAX_PER_KIND + object_index
 	case .SURFACE:
 		return 4 * SCENE_MAX_PER_KIND + object_index
+	case .MESH:
+		return 5 * SCENE_MAX_PER_KIND + object_index
 	}
 	return 0
 }
@@ -217,12 +237,14 @@ inspector_object_at :: proc(kind: Inspector_Kind, object_index: int) -> GameObje
 		return &triangles[object_index]
 	case .SURFACE:
 		return &surfaces[object_index]
+	case .MESH:
+		return &meshes[object_index]
 	}
 	return nil
 }
 
 inspector_find_object :: proc(object: GameObjectPtr) -> (kind: Inspector_Kind, object_index: int, found: bool) {
-	#partial switch value in object {
+	switch value in object {
 	case ^Sphere:
 		for current_index in 0 ..< sphere_count {
 			if &spheres[current_index] == value {
@@ -253,12 +275,18 @@ inspector_find_object :: proc(object: GameObjectPtr) -> (kind: Inspector_Kind, o
 				return .SURFACE, current_index, true
 			}
 		}
+	case ^Mesh:
+		for current_index in 0 ..< mesh_count {
+			if &meshes[current_index] == value {
+				return .MESH, current_index, true
+			}
+		}
 	}
 	return
 }
 
 inspector_live_material_pointer :: proc(object: GameObjectPtr) -> ^Material {
-	#partial switch value in object {
+	switch value in object {
 	case ^Sphere:
 		return &value.mat
 	case ^Cube:
@@ -268,6 +296,8 @@ inspector_live_material_pointer :: proc(object: GameObjectPtr) -> ^Material {
 	case ^Triangle:
 		return &value.mat
 	case ^Surface:
+		return &value.mat
+	case ^Mesh:
 		return &value.mat
 	}
 	return nil
@@ -290,7 +320,7 @@ inspector_sync_entry :: proc(entry: ^Inspector_Entry, object: GameObjectPtr) {
 		return
 	}
 	entry.material = material_of(object)
-	#partial switch value in object {
+	switch value in object {
 	case ^Sphere:
 		entry.kind = .SPHERE
 		entry.position = {value.x, value.y, value.z}
@@ -316,6 +346,11 @@ inspector_sync_entry :: proc(entry: ^Inspector_Entry, object: GameObjectPtr) {
 		entry.kind = .SURFACE
 		entry.position = {value.x, value.y, value.z}
 		entry.surface_direction = value.dir
+	case ^Mesh:
+		entry.kind = .MESH
+		entry.position = {value.x, value.y, value.z}
+		entry.rotation_degrees = value.rotation
+		entry.mesh_scale = value.scale
 	}
 	entry.initialized = true
 	entry.has_pending = false
@@ -479,6 +514,12 @@ inspector_add_object :: proc(kind: Inspector_Kind) -> (object_index: int, ok: bo
 		value.x, value.y, value.z = position.x, position.y, position.z
 		value.mat = {phong_exp = 200, shader = Plain_Color_Shader{rl.GRAY}}
 		value.dir = {0, 0, 1}
+	case .MESH:
+		value := &meshes[object_index]
+		value^ = {}
+		value.x, value.y, value.z = position.x, position.y, position.z
+		value.mat = {phong_exp = 100, shader = Plain_Color_Shader{rl.PURPLE}}
+		value.scale = {1, 1, 1}
 	}
 	count_pointer^ += 1
 
@@ -488,6 +529,39 @@ inspector_add_object :: proc(kind: Inspector_Kind) -> (object_index: int, ok: bo
 	inspector_scene_hover_valid = false
 	inspector_list_hover_valid = false
 	inspector_select(kind, object_index)
+	ok = true
+	return
+}
+
+// append one parsed mesh and select it. the lists move into
+// the live object. on failure the lists are freed here.
+inspector_add_mesh_object :: proc(data: Mesh) -> (object_index: int, ok: bool) {
+	parsed := data
+	if mesh_count >= SCENE_MAX_PER_KIND {
+		scene_log(.WARNING, "scene full: no room for a new mesh")
+		mesh_free_data(&parsed)
+		return
+	}
+
+	object_index = mesh_count
+	position := inspector_new_object_position(.MESH)
+	value := &meshes[object_index]
+	value^ = {}
+	value.x, value.y, value.z = position.x, position.y, position.z
+	value.mat = {phong_exp = 100, shader = Plain_Color_Shader{rl.PURPLE}}
+	value.scale = {1, 1, 1}
+	value.verts = parsed.verts
+	value.uvs = parsed.uvs
+	value.norms = parsed.norms
+	value.faces = parsed.faces
+	mesh_count += 1
+
+	entry_index := inspector_entry_index(.MESH, object_index)
+	inspector_entries[entry_index] = {}
+	inspector_sync_entry(&inspector_entries[entry_index], inspector_object_at(.MESH, object_index))
+	inspector_scene_hover_valid = false
+	inspector_list_hover_valid = false
+	inspector_select(.MESH, object_index)
 	ok = true
 	return
 }
@@ -505,6 +579,10 @@ inspector_delete_object :: proc(kind: Inspector_Kind, object_index: int) -> bool
 	deleted_object := inspector_object_at(kind, object_index)
 	if live_material := inspector_live_material_pointer(deleted_object); live_material != nil {
 		material_unbind_texture(live_material)
+	}
+
+	if kind == .MESH {
+		mesh_free_data(&meshes[object_index])
 	}
 
 	// material slots point at entry addresses. drop the slots of the
@@ -540,6 +618,11 @@ inspector_delete_object :: proc(kind: Inspector_Kind, object_index: int) -> bool
 			surfaces[move_index - 1] = surfaces[move_index]
 		}
 		surfaces[count_before - 1] = {}
+	case .MESH:
+		for move_index in object_index + 1 ..< count_before {
+			meshes[move_index - 1] = meshes[move_index]
+		}
+		meshes[count_before - 1] = {}
 	}
 
 	for move_index in object_index + 1 ..< count_before {
@@ -575,6 +658,26 @@ inspector_queue_add :: proc(kind: Inspector_Kind) -> bool {
 	inspector_pending_op_add = true
 	inspector_pending_op_kind = kind
 	inspector_pending_op_index = 0
+	inspector_pending_mesh_valid = false
+	return true
+}
+
+// queue one parsed mesh for the idle apply path. the queue
+// takes the lists. on failure the caller lists stay freed here.
+inspector_queue_add_mesh :: proc(data: Mesh) -> bool {
+	parsed := data
+	if inspector_pending_op_valid {
+		scene_log(.WARNING, "add ignored: a scene change is already pending")
+		mesh_free_data(&parsed)
+		return false
+	}
+
+	inspector_pending_op_valid = true
+	inspector_pending_op_add = true
+	inspector_pending_op_kind = .MESH
+	inspector_pending_op_index = 0
+	inspector_pending_mesh = parsed
+	inspector_pending_mesh_valid = true
 	return true
 }
 
@@ -604,13 +707,25 @@ inspector_apply_pending_op :: proc() -> bool {
 	pending_add := inspector_pending_op_add
 	pending_kind := inspector_pending_op_kind
 	pending_index := inspector_pending_op_index
+	pending_mesh := inspector_pending_mesh
+	pending_mesh_valid := inspector_pending_mesh_valid
 	inspector_pending_op_valid = false
+	inspector_pending_mesh = {}
+	inspector_pending_mesh_valid = false
 
 	changed := false
 	changed_index := pending_index
-	if pending_add {
+	if pending_add && pending_kind == .MESH && pending_mesh_valid {
+		changed_index, changed = inspector_add_mesh_object(pending_mesh)
+	} else if pending_add {
+		if pending_mesh_valid {
+			mesh_free_data(&pending_mesh)
+		}
 		changed_index, changed = inspector_add_object(pending_kind)
 	} else {
+		if pending_mesh_valid {
+			mesh_free_data(&pending_mesh)
+		}
 		changed = inspector_delete_object(pending_kind, pending_index)
 	}
 	if changed {
@@ -867,6 +982,13 @@ inspector_shutdown :: proc() {
 	inspector_pending_op_add = false
 	inspector_pending_op_kind = .SPHERE
 	inspector_pending_op_index = 0
+	if inspector_pending_mesh_valid {
+		mesh_free_data(&inspector_pending_mesh)
+	}
+	inspector_pending_mesh = {}
+	inspector_pending_mesh_valid = false
+	inspector_obj_path_buffer = {}
+	inspector_obj_path_length = 0
 	inspector_draft_lights = {}
 	inspector_draft_light_count = 0
 	inspector_lights_draft_ready = false
@@ -976,6 +1098,17 @@ inspector_intersection_for :: proc(kind: Inspector_Kind, object_index: int, ray_
 			value.bitangent = l.cross(normal, value.tangent)
 		}
 		return ray_intersects_surface(value, ray_origin, ray_direction)
+	case .MESH:
+		value := meshes[object_index]
+		if use_draft {
+			value.x = entry.position.x
+			value.y = entry.position.y
+			value.z = entry.position.z
+			value.rotation = entry.rotation_degrees
+			value.scale = entry.mesh_scale
+			value.rotation_matrix = euler_rotation_matrix(entry.rotation_degrees)
+		}
+		return ray_intersects_mesh(value, ray_origin, ray_direction)
 	}
 	return NO_INTERSECTION
 }
@@ -1298,6 +1431,35 @@ inspector_outline_points :: proc(kind: Inspector_Kind, object_index: int) -> (po
 			inspector_outline_buffer[point_index] = screen_position
 		}
 		return 3, true
+	case .MESH:
+		live_mesh: Mesh
+		if mesh_object, is_mesh := inspector_object_at(.MESH, object_index).(^Mesh); is_mesh {
+			live_mesh = mesh_object^
+		}
+		live_mesh.x = entry.position.x
+		live_mesh.y = entry.position.y
+		live_mesh.z = entry.position.z
+		live_mesh.rotation = entry.rotation_degrees
+		live_mesh.scale = entry.mesh_scale
+		live_mesh.rotation_matrix = euler_rotation_matrix(entry.rotation_degrees)
+		// stride over the vertices, so a large mesh still
+		// gives a hull from the whole vertex span.
+		step := max(1, len(live_mesh.verts) / INSPECTOR_OUTLINE_POINT_COUNT)
+		vert_index := 0
+		for vert_index < len(live_mesh.verts) && raw_count < INSPECTOR_OUTLINE_POINT_COUNT {
+			world_position := mesh_world_pos(live_mesh, live_mesh.verts[vert_index])
+			screen_position, in_front := inspector_project_point(world_position)
+			if in_front {
+				raw_points[raw_count] = screen_position
+				raw_count += 1
+			}
+			vert_index += step
+		}
+		if raw_count < 3 {
+			return
+		}
+		point_count = inspector_convex_hull(raw_points[:raw_count], inspector_outline_buffer[:])
+		return point_count, point_count >= 3
 	case .SURFACE:
 		point_count = inspector_surface_outline_points(entry.position, entry.surface_direction, inspector_outline_buffer[:])
 		return point_count, point_count >= 3
@@ -1359,6 +1521,10 @@ inspector_gizmo_transform_for :: proc(entry: ^Inspector_Entry) -> Gizmo_Transfor
 		transform.translation = entry.position
 	case .SURFACE:
 		transform.translation = entry.position
+	case .MESH:
+		transform.translation = entry.position
+		transform.rotation_degrees = entry.rotation_degrees
+		transform.scale = entry.mesh_scale
 	}
 	return transform
 }
@@ -1416,6 +1582,16 @@ inspector_apply_gizmo_result :: proc(entry: ^Inspector_Entry, transform: Gizmo_T
 			if l.length(entry.surface_direction) > 1e-9 {
 				rotated_direction := l.matrix_mul_vector(delta_rotation, l.normalize(entry.surface_direction))
 				entry.surface_direction = l.normalize(rotated_direction)
+			}
+		}
+	case .MESH:
+		entry.position = transform.translation
+		entry.rotation_degrees = transform.rotation_degrees
+		if inspector_mode == .SCALE {
+			entry.mesh_scale = {
+				clamp(transform.scale.x, 0.01, 1000),
+				clamp(transform.scale.y, 0.01, 1000),
+				clamp(transform.scale.z, 0.01, 1000),
 			}
 		}
 	case .TRIANGLE:
@@ -1717,7 +1893,7 @@ inspector_apply :: proc() -> bool {
 		if object == nil {
 			continue
 		}
-		#partial switch value in object {
+		switch value in object {
 		case ^Sphere:
 			value.x = entry.position.x
 			value.y = entry.position.y
@@ -1744,6 +1920,16 @@ inspector_apply :: proc() -> bool {
 			value.rotation = entry.rotation_degrees
 		case ^Triangle:
 			value.pos = entry.triangle_positions
+		case ^Mesh:
+			value.x = entry.position.x
+			value.y = entry.position.y
+			value.z = entry.position.z
+			value.rotation = entry.rotation_degrees
+			value.scale = {
+				clamp(entry.mesh_scale.x, 0.01, 1000),
+				clamp(entry.mesh_scale.y, 0.01, 1000),
+				clamp(entry.mesh_scale.z, 0.01, 1000),
+			}
 		case ^Surface:
 			value.x = entry.position.x
 			value.y = entry.position.y
@@ -1941,6 +2127,30 @@ inspector_draw :: proc() {
 				}
 				gui_row_end()
 
+				// the obj pick writes its path to the obj buffer.
+				// a good file parses here and waits as a pending
+				// add, so the live scene changes only while idle.
+				gui_row_begin(orui.to_id(inspector_id, 273))
+				if gui_button_width(orui.to_id(inspector_id, 274), "Add OBJ", 80) {
+					if file_picker_open_for_obj(inspector_obj_path_buffer[:]) {
+						file_picker_close()
+					} else {
+						obj_path_text := string(inspector_obj_path_buffer[:inspector_obj_path_length])
+						file_picker_open_obj(inspector_obj_path_buffer[:], &inspector_obj_path_length, obj_path_text)
+					}
+				}
+				gui_row_end()
+
+				if file_picker_open_for_obj(inspector_obj_path_buffer[:]) && file_picker_draw() {
+					obj_path_text := string(inspector_obj_path_buffer[:inspector_obj_path_length])
+					parsed_mesh, parsed_ok := obj_load_file(obj_path_text)
+					if !parsed_ok {
+						scene_log(.ERROR, fmt.tprintf("obj load failed: %s", obj_path_text))
+					} else if inspector_queue_add_mesh(parsed_mesh) {
+						scene_log(.INFO, fmt.tprintf("obj loaded: %s (%d faces)", obj_path_text, len(parsed_mesh.faces)))
+					}
+				}
+
 				if inspector_has_object_selection() && inspector_object_at(inspector_selected_kind, inspector_selected_index) != nil {
 					if gui_button(orui.to_id(inspector_id, 268), "Delete selected") {
 						inspector_queue_delete_selected()
@@ -2079,7 +2289,7 @@ inspector_draw :: proc() {
 					}
 
 					switch entry.kind {
-					case .SPHERE, .CUBE, .CONE:
+					case .SPHERE, .CUBE, .CONE, .MESH:
 						gui_label_row(orui.to_id(inspector_id, 322), "Rotation")
 
 						if inspector_float_row("X", &entry.rotation_degrees.x, -360, 360) {
@@ -2160,6 +2370,18 @@ inspector_draw :: proc() {
 						if inspector_float_row("Z", &entry.cube_size.z, 0.01, 100) {
 							entry.has_pending = true
 						}
+					case .MESH:
+						gui_label_row(orui.to_id(inspector_id, 328), "Scale")
+
+						if inspector_float_row("X", &entry.mesh_scale.x, 0.01, 100) {
+							entry.has_pending = true
+						}
+						if inspector_float_row("Y", &entry.mesh_scale.y, 0.01, 100) {
+							entry.has_pending = true
+						}
+						if inspector_float_row("Z", &entry.mesh_scale.z, 0.01, 100) {
+							entry.has_pending = true
+						}
 					case .TRIANGLE:
 						for vertex_index in 0 ..< 3 {
 							gui_label_row(
@@ -2220,6 +2442,7 @@ inspector_draw :: proc() {
 		   entry.cone_radius != before.cone_radius ||
 		   entry.cone_height != before.cone_height ||
 		   entry.cube_size != before.cube_size ||
+		   entry.mesh_scale != before.mesh_scale ||
 		   entry.surface_direction != before.surface_direction ||
 		   entry.triangle_positions != before.triangle_positions {
 			entry.transform_edited = true
@@ -2232,7 +2455,7 @@ inspector_draw :: proc() {
 // kind and index and are rebound after the new module loads. texture
 // pixels are decoded again from the saved paths on restore.
 
-EDITOR_SNAPSHOT_VERSION :: 5
+EDITOR_SNAPSHOT_VERSION :: 6
 
 Editor_Snapshot_Entry :: struct {
 	has_record:           bool,
@@ -2247,6 +2470,7 @@ Editor_Snapshot_Entry :: struct {
 	cone_radius:          f32,
 	cone_height:          f32,
 	cube_size:            rl.Vector3,
+	mesh_scale:           rl.Vector3,
 	surface_direction:    rl.Vector3,
 	triangle_positions:   [3]rl.Vector3,
 }
@@ -2317,7 +2541,7 @@ Editor_Snapshot :: struct {
 }
 
 editor_entry_transform_edited :: proc(entry: ^Inspector_Entry, object: GameObjectPtr) -> bool {
-	#partial switch value in object {
+	switch value in object {
 	case ^Sphere:
 		return entry.position != rl.Vector3{value.x, value.y, value.z} ||
 			entry.rotation_degrees != value.rotation ||
@@ -2337,6 +2561,10 @@ editor_entry_transform_edited :: proc(entry: ^Inspector_Entry, object: GameObjec
 	case ^Surface:
 		return entry.position != rl.Vector3{value.x, value.y, value.z} ||
 			entry.surface_direction != value.dir
+	case ^Mesh:
+		return entry.position != rl.Vector3{value.x, value.y, value.z} ||
+			entry.rotation_degrees != value.rotation ||
+			entry.mesh_scale != value.scale
 	}
 
 	return false
@@ -2417,6 +2645,7 @@ save_editor_snapshot :: proc(snapshot: ^Editor_Snapshot) {
 		stored.cone_radius = entry.cone_radius
 		stored.cone_height = entry.cone_height
 		stored.cube_size = entry.cube_size
+		stored.mesh_scale = entry.mesh_scale
 		stored.surface_direction = entry.surface_direction
 		stored.triangle_positions = entry.triangle_positions
 	}
@@ -2562,6 +2791,7 @@ restore_editor_snapshot :: proc(snapshot: ^Editor_Snapshot) {
 			entry.cone_radius = stored.cone_radius
 			entry.cone_height = stored.cone_height
 			entry.cube_size = stored.cube_size
+			entry.mesh_scale = stored.mesh_scale
 			entry.surface_direction = stored.surface_direction
 			entry.triangle_positions = stored.triangle_positions
 		}

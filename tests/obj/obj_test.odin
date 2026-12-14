@@ -20,6 +20,7 @@ test_obj :: proc(t: ^testing.T) {
 	check_parse_bad_input(t)
 	check_mesh_intersection_uv_and_face_normal(t)
 	check_mesh_intersection_smooth_normal(t)
+	check_mesh_add_gizmo_delete(t)
 }
 
 check_close :: proc(t: ^testing.T, got, want: f32, label: string) {
@@ -138,3 +139,60 @@ check_mesh_intersection_smooth_normal :: proc(t: ^testing.T) {
 	check_close(t, hit.uv.y, 0.25, "fallback uv y")
 }
 
+check_mesh_add_gizmo_delete :: proc(t: ^testing.T) {
+	game.init_scene_objects()
+	saved_meshes := game.meshes
+	saved_count := game.mesh_count
+	saved_entries := game.inspector_entries
+	saved_has_selection := game.inspector_has_selection
+	saved_kind := game.inspector_selected_kind
+	saved_index := game.inspector_selected_index
+	defer {
+		for &mesh in game.meshes[:game.mesh_count] {
+			game.mesh_free_data(&mesh)
+		}
+		game.meshes = saved_meshes
+		game.mesh_count = saved_count
+		game.inspector_entries = saved_entries
+		game.inspector_has_selection = saved_has_selection
+		game.inspector_selected_kind = saved_kind
+		game.inspector_selected_index = saved_index
+		game.inspector_pending_op_valid = false
+		game.inspector_pending_mesh_valid = false
+	}
+	game.mesh_count = 0
+
+	text := "v -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nf 1 2 3 4\n"
+	mesh, ok := game.obj_parse_text(text)
+	testing.expect(t, ok, "quad must parse")
+	testing.expect(t, game.inspector_queue_add_mesh(mesh), "the mesh queue must accept the mesh")
+	testing.expect(t, game.mesh_count == 0, "the queue alone must not add the mesh")
+
+	testing.expect(t, game.inspector_apply_pending_op(), "the apply must add the queued mesh")
+	testing.expect(t, game.mesh_count == 1, "the mesh must be live after the apply")
+	testing.expect(
+		t,
+		game.inspector_has_selection && game.inspector_selected_kind == .MESH && game.inspector_selected_index == 0,
+		"the new mesh must be selected",
+	)
+	_, found_index, found := game.inspector_find_object(game.inspector_object_at(.MESH, 0))
+	testing.expect(t, found && found_index == 0, "the mesh must be in the object list")
+
+	// the gizmo path moves the draft, and the apply writes it live.
+	entry := game.inspector_entry_for(.MESH, 0)
+	testing.expect(t, entry != nil, "the mesh must have a draft entry")
+	transform := game.inspector_gizmo_transform_for(entry)
+	transform.translation = {2, 3, 4}
+	game.inspector_apply_gizmo_result(entry, transform, game.Gizmo_Result{changed = true})
+	testing.expect(t, entry.has_pending, "the gizmo move must mark the draft pending")
+	testing.expect(t, game.inspector_apply(), "the draft apply must run")
+
+	live_mesh, is_mesh := game.inspector_object_at(.MESH, 0).(^game.Mesh)
+	testing.expect(t, is_mesh, "the live object must be a mesh")
+	testing.expect(t, live_mesh.x == 2 && live_mesh.y == 3 && live_mesh.z == 4, "the live mesh must take the gizmo position")
+
+	// the delete path frees the mesh and drops the count.
+	testing.expect(t, game.inspector_delete_object(.MESH, 0), "the mesh delete must succeed")
+	testing.expect(t, game.mesh_count == 0, "the mesh count must drop to zero")
+	testing.expect(t, game.inspector_object_at(.MESH, 0) == nil, "no mesh must stay live")
+}

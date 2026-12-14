@@ -139,6 +139,7 @@ Inspector_Draft_Signature :: struct {
 	cone_radius:        f32,
 	cone_height:        f32,
 	cube_size:          rl.Vector3,
+	mesh_scale:         rl.Vector3,
 	surface_direction:  rl.Vector3,
 	triangle_positions: [3]rl.Vector3,
 }
@@ -1391,6 +1392,7 @@ gui_capture_inspector_failure_signature :: proc() {
 			cone_radius        = entry.cone_radius,
 			cone_height        = entry.cone_height,
 			cube_size          = entry.cube_size,
+			mesh_scale         = entry.mesh_scale,
 			surface_direction  = entry.surface_direction,
 			triangle_positions = entry.triangle_positions,
 		}
@@ -1417,6 +1419,7 @@ gui_inspector_draft_changed_since_failure :: proc() -> bool {
 		   entry.cone_radius != saved.cone_radius ||
 		   entry.cone_height != saved.cone_height ||
 		   entry.cube_size != saved.cube_size ||
+		   entry.mesh_scale != saved.mesh_scale ||
 		   entry.surface_direction != saved.surface_direction ||
 		   entry.triangle_positions != saved.triangle_positions {
 			return true

@@ -71,7 +71,10 @@ file_picker_sdl_init_calls: int
 
 // the filter list must stay valid until the callback runs.
 // it lives at file scope for that reason.
-file_picker_filters := [1]sdl3.DialogFileFilter{{name = "Images", pattern = "png;jpg;jpeg"}}
+file_picker_filters := [2]sdl3.DialogFileFilter{
+	{name = "Images", pattern = "png;jpg;jpeg"},
+	{name = "OBJ models", pattern = "obj"},
+}
 
 // ensure_init inits only the SDL events subsystem, once.
 // video and audio stay untouched. raylib owns the window.
@@ -189,7 +192,7 @@ file_picker_sdl_apply :: proc() -> bool {
 	return true
 }
 
-file_picker_backend_open :: proc(material: ^Material, buffer: []u8, length: ^int, initial_path: string) {
+file_picker_backend_open_kind :: proc(material: ^Material, buffer: []u8, length: ^int, initial_path: string, kind: File_Picker_Kind) {
 	s := &file_picker_state
 
 	// one dialog at a time. a second browse click only moves
@@ -204,6 +207,7 @@ file_picker_backend_open :: proc(material: ^Material, buffer: []u8, length: ^int
 		s.dest_buffer = buffer
 		s.dest_length = length
 		s.use_builtin = false
+		s.kind = kind
 
 		return
 	}
@@ -211,7 +215,7 @@ file_picker_backend_open :: proc(material: ^Material, buffer: []u8, length: ^int
 	file_picker_close()
 
 	if !file_picker_sdl_ensure_init() {
-		file_picker_builtin_open(material, buffer, length, initial_path)
+		file_picker_builtin_open_kind(material, buffer, length, initial_path, kind)
 
 		return
 	}
@@ -221,6 +225,7 @@ file_picker_backend_open :: proc(material: ^Material, buffer: []u8, length: ^int
 	s.dest_buffer = buffer
 	s.dest_length = length
 	s.use_builtin = false
+	s.kind = kind
 	s.needs_refresh = false
 	s.dialog_pending = true
 
@@ -228,11 +233,12 @@ file_picker_backend_open :: proc(material: ^Material, buffer: []u8, length: ^int
 		s.default_location = strings.clone_to_cstring(file_picker_dir_of(initial_path), file_picker_sdl_alloc())
 	}
 
+	filter_index := 1 if kind == .OBJ else 0
 	file_dialog_opener(
 		file_picker_sdl_callback,
 		&file_picker_state,
 		nil,
-		&file_picker_filters[0],
+		&file_picker_filters[filter_index],
 		1,
 		s.default_location,
 		false,

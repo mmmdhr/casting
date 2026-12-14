@@ -29,6 +29,11 @@ import rl "vendor:raylib"
 FILE_PICKER_MAX_ENTRIES :: 512
 FILE_PICKER_STATUS_BUFFER_SIZE :: 256
 
+File_Picker_Kind :: enum {
+	IMAGE,
+	OBJ,
+}
+
 File_Picker_Entry :: struct {
 	name:   string,
 	is_dir: bool,
@@ -51,6 +56,7 @@ File_Picker :: struct {
 	// the gui thread reads the result under the lock and writes
 	// the path into dest_buffer. see gui_file_picker_sdl.odin.
 	use_builtin:       bool,
+	kind:              File_Picker_Kind,
 	dialog_pending:    bool,
 	default_location:  cstring,
 	result_path:       string,
@@ -100,6 +106,7 @@ file_picker_close :: proc() {
 	s.status_length = 0
 	s.status_is_error = false
 	s.use_builtin = false
+	s.kind = .IMAGE
 
 	// the backend frees the dialog result strings. they use
 	// the default context allocator, not the gui context one.
@@ -116,6 +123,22 @@ file_picker_open_for :: proc(material: ^Material, buffer: []u8) -> bool {
 	s := &file_picker_state
 
 	if !s.open || s.owner_material != material {
+		return false
+	}
+
+	if len(s.dest_buffer) == 0 || len(buffer) == 0 {
+		return false
+	}
+
+	return &s.dest_buffer[0] == &buffer[0]
+}
+
+// the obj picker has no owner material. the buffer address
+// and the picker kind tell its result apart from a texture pick.
+file_picker_open_for_obj :: proc(buffer: []u8) -> bool {
+	s := &file_picker_state
+
+	if !s.open || s.kind != .OBJ {
 		return false
 	}
 
@@ -295,10 +318,19 @@ file_picker_join :: proc(dir_text, name: string) -> string {
 // the native backend opens the SDL3 dialog. the web backend
 // opens the builtin browser in this file.
 file_picker_open :: proc(material: ^Material, buffer: []u8, length: ^int, initial_path: string) {
-	file_picker_backend_open(material, buffer, length, initial_path)
+	file_picker_backend_open_kind(material, buffer, length, initial_path, .IMAGE)
+}
+
+// open_obj starts the picker for one obj path buffer.
+file_picker_open_obj :: proc(buffer: []u8, length: ^int, initial_path: string) {
+	file_picker_backend_open_kind(nil, buffer, length, initial_path, .OBJ)
 }
 
 file_picker_builtin_open :: proc(material: ^Material, buffer: []u8, length: ^int, initial_path: string) {
+	file_picker_builtin_open_kind(material, buffer, length, initial_path, .IMAGE)
+}
+
+file_picker_builtin_open_kind :: proc(material: ^Material, buffer: []u8, length: ^int, initial_path: string, kind: File_Picker_Kind) {
 	file_picker_close()
 
 	s := &file_picker_state
@@ -307,6 +339,7 @@ file_picker_builtin_open :: proc(material: ^Material, buffer: []u8, length: ^int
 	s.dest_buffer = buffer
 	s.dest_length = length
 	s.use_builtin = true
+	s.kind = kind
 	s.needs_refresh = true
 
 	dir_text := "."
@@ -318,37 +351,43 @@ file_picker_builtin_open :: proc(material: ^Material, buffer: []u8, length: ^int
 	s.current_dir = file_picker_absolute_dir(dir_text)
 }
 
+file_picker_has_suffix :: proc(name: string, suffix: string) -> bool {
+	if len(name) <= len(suffix) {
+		return false
+	}
+
+	tail := name[len(name) - len(suffix):]
+
+	for i in 0 ..< len(suffix) {
+		c := tail[i]
+
+		if c >= 'A' && c <= 'Z' {
+			c += 32
+		}
+
+		if c != suffix[i] {
+			return false
+		}
+	}
+
+	return true
+}
+
 file_picker_is_image_name :: proc(name: string) -> bool {
 	// keep this list in sync with the registered image formats.
 	suffixes := [3]string{".png", ".jpg", ".jpeg"}
 
 	for suffix in suffixes {
-		if len(name) <= len(suffix) {
-			continue
-		}
-
-		tail := name[len(name) - len(suffix):]
-		match := true
-
-		for i in 0 ..< len(suffix) {
-			c := tail[i]
-
-			if c >= 'A' && c <= 'Z' {
-				c += 32
-			}
-
-			if c != suffix[i] {
-				match = false
-				break
-			}
-		}
-
-		if match {
+		if file_picker_has_suffix(name, suffix) {
 			return true
 		}
 	}
 
 	return false
+}
+
+file_picker_is_obj_name :: proc(name: string) -> bool {
+	return file_picker_has_suffix(name, ".obj")
 }
 
 file_picker_navigate_to :: proc(dir_text: string) {
@@ -401,7 +440,8 @@ file_picker_refresh :: proc() {
 
 		is_dir := rl.DirectoryExists(list.paths[i])
 
-		if !is_dir && !file_picker_is_image_name(name) {
+		show_name := file_picker_is_obj_name(name) if s.kind == .OBJ else file_picker_is_image_name(name)
+		if !is_dir && !show_name {
 			continue
 		}
 
@@ -575,7 +615,8 @@ file_picker_builtin_draw :: proc() -> bool {
 	}
 
 	if len(s.entries) == 0 && goto_dir == "" && !chosen {
-		gui_label_row(gui_next_auto_id("file-picker-empty"), "No folders or image files")
+		empty_text := "No folders or OBJ files" if s.kind == .OBJ else "No folders or image files"
+		gui_label_row(gui_next_auto_id("file-picker-empty"), empty_text)
 	}
 
 	orui.scrollbar(

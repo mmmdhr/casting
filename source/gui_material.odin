@@ -814,7 +814,7 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 	selected_material := material
 
 	if selected_material == nil {
-		#partial switch selected_object in object {
+		switch selected_object in object {
 		case ^Sphere:
 			selected_material = &selected_object.mat
 		case ^Surface:
@@ -824,6 +824,8 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 		case ^Cone:
 			selected_material = &selected_object.mat
 		case ^Cube:
+			selected_material = &selected_object.mat
+		case ^Mesh:
 			selected_material = &selected_object.mat
 		}
 	}
@@ -842,7 +844,7 @@ material_editor_draw :: proc(object: GameObjectPtr, material: ^Material) {
 	slot.last_used_frame_count = material_editor_frame_count
 	base_id := orui.to_id("material", slot_index)
 
-	if file_picker_is_open() && file_picker_state.owner_material != selected_material {
+	if file_picker_is_open() && file_picker_state.kind == .IMAGE && file_picker_state.owner_material != selected_material {
 		// the picker writes into the draft of its owner material.
 		// a selection change cancels it, so it can never write
 		// into the draft of a different material.
