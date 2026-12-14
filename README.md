@@ -54,6 +54,7 @@ The tests use the real renderer and executor without opening a window: `for d in
 - Water textures `assets/water.png` and `assets/water_normal.png` by the uncredited ChatGPT dataset authors
 - [orui](source/orui/LICENSE) by andzdroid
 - [raylib-gizmo](https://github.com/cloudofoz/raylib-gizmo) by claudio z. (@cloudofoz)
+- [Hot Reload game template](https://github.com/karl-zylinski/odin-raylib-hot-reload-game-template) by Karl Zylinski
 
 ## License
 
