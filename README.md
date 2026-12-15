@@ -27,7 +27,7 @@ Ambient (indirect) light would need sky rays for each pixel and each bounce if w
 
 You need Odin in `PATH`. The web build also needs Emscripten (`emcc`, or set `EMSCRIPTEN_SDK_DIR` to point to the SDK), while the server script needs Python 3.
 
-After cloning, fetch the submodules once.
+After cloning, fetch the submodules before building so the source tree is complete.
 
 ```sh
 git submodule update --init --recursive
