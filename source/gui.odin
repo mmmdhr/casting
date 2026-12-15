@@ -115,8 +115,7 @@ gui_panel_widths :: proc(window_width: i32) -> (left_width: f32, right_width: f3
 // the side panel rects for one window size.
 // the settings panel sticks to the top left corner and the inspector
 // panel sticks to the top right corner. both panels span the full
-// window height. a collapsed inspector panel keeps only its collapsed
-// height at the top right corner.
+// window height.
 gui_panel_rects :: proc(window_width: i32, window_height: i32) -> (left: rl.Rectangle, right: rl.Rectangle) {
 	if window_width <= 0 || window_height <= 0 {
 		return
@@ -125,10 +124,6 @@ gui_panel_rects :: proc(window_width: i32, window_height: i32) -> (left: rl.Rect
 	left_width, right_width := gui_panel_widths(window_width)
 	left = {0, 0, left_width, f32(window_height)}
 	right = {f32(window_width) - right_width, 0, right_width, f32(window_height)}
-
-	if inspector_collapsed {
-		right.height = min(f32(INSPECTOR_COLLAPSED_HEIGHT), f32(window_height))
-	}
 
 	return
 }
