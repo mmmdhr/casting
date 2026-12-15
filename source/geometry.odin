@@ -81,6 +81,7 @@ Mesh :: struct {
 	rotation_matrix: l.Matrix3f32,
 	// owned obj source path. a scene file stores the path, not the lists.
 	source_path:     string,
+	accel:           Mesh_Accel,
 	verts:           [dynamic]rl.Vector3,
 	uvs:             [dynamic]rl.Vector2,
 	norms:           [dynamic]rl.Vector3,
@@ -258,6 +259,7 @@ compile_scene :: proc() {
 	for i in 0 ..< mesh_count {
 		me := &meshes[i]
 		me.rotation_matrix = euler_rotation_matrix(me.rotation)
+		mesh_compile_accel(me)
 	}
 }
 
@@ -557,6 +559,7 @@ mesh_free_data :: proc(mesh: ^Mesh) {
 		delete(mesh.faces)
 	}
 	delete(mesh.source_path)
+	mesh_accel_free(&mesh.accel)
 	mesh.verts = nil
 	mesh.uvs = nil
 	mesh.norms = nil
@@ -580,10 +583,11 @@ mesh_world_normal :: proc(mesh: Mesh, local: rl.Vector3) -> rl.Vector3 {
 	return l.matrix_mul_vector(mesh.rotation_matrix, unscaled)
 }
 
-// test the mesh faces in order. the test is a linear scan with
-// no acceleration structure, so a large mesh costs one face
-// test per ray. the nearest hit by distance wins.
-ray_intersects_mesh :: proc(mesh: Mesh, origin, dir: rl.Vector3) -> Intersection {
+// test the mesh faces in order. this is the reference path:
+// a large mesh costs one face test per ray, and the nearest
+// hit by distance wins. cast_ray uses the bvh in mesh_accel
+// for compiled meshes instead.
+ray_intersects_mesh_linear :: proc(mesh: Mesh, origin, dir: rl.Vector3) -> Intersection {
 	result := NO_INTERSECTION
 
 	for face in mesh.faces {
@@ -634,6 +638,15 @@ ray_intersects_mesh :: proc(mesh: Mesh, origin, dir: rl.Vector3) -> Intersection
 	}
 
 	return result
+}
+
+// public mesh test for by-value copies (inspector draft
+// picking, uncompiled meshes). a copy may carry a different
+// transform than the compiled mesh, so this always runs the
+// linear scan. the bvh path is only used from cast_ray on
+// the live mesh.
+ray_intersects_mesh :: proc(mesh: Mesh, origin, dir: rl.Vector3) -> Intersection {
+	return ray_intersects_mesh_linear(mesh, origin, dir)
 }
 
 obj_resolve_index :: proc(text: string, count: int) -> (index: int, ok: bool) {
@@ -968,7 +981,7 @@ cast_ray :: proc(
 	)
 	raycast_objects(cones[:cone_count], mask.cone[:cone_count], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
 	raycast_objects(cubes[:cube_count], mask.cube[:cube_count], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
-	raycast_objects(meshes[:mesh_count], mask.mesh[:mesh_count], origin, dir, limit, any_hit, &nearest_ptr, &nearest)
+	raycast_meshes(origin, dir, limit, any_hit, mask, &nearest_ptr, &nearest)
 
 	if any_hit {
 		return nearest_ptr, nearest
@@ -988,4 +1001,3 @@ ray_occluded :: proc(origin, dir: rl.Vector3, limit: f32) -> bool {
 }
 
 // todo: add cylinders and cones.
-// todo: add an acceleration structure for mesh faces.
