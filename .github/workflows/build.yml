@@ -10,38 +10,18 @@ jobs:
   build_linux:
     name: Linux
     runs-on: ubuntu-latest
-    container: debian:bookworm-slim
     steps:
       - uses: laytan/setup-odin@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          release: false
+          release: dev-2026-10
 
       - uses: mymindstorm/setup-emsdk@v14
 
       - uses: actions/checkout@v4
 
       - name: Install Linux dependencies
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            build-essential \
-            ca-certificates \
-            curl \
-            git \
-            libasound2-dev \
-            libgl1-mesa-dev \
-            libglu1-mesa-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxinerama-dev \
-            libxkbcommon-dev \
-            libxcursor-dev \
-            libxi-dev \
-            libxrandr-dev \
-            procps \
-            unzip \
-            zip
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev libglu1-mesa-dev libsdl3-dev libxcursor-dev libxinerama-dev libwayland-dev libxkbcommon-dev
 
       - name: Build hot reload
         run: ./build_hot_reload.sh
