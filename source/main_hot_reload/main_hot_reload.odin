@@ -1,5 +1,5 @@
 /*
-development executable. load build/hot_reload/game.dll. reload the library when the file changes.
+development executable. load the game library from build/hot_reload/ (game.so, or game.dll and game.dylib on windows and macos). reload the library when the file changes.
 */
 
 package main

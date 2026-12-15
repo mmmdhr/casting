@@ -1,5 +1,5 @@
 /*
-call these procedures from main_wasm.c.
+call these procedures from the javascript in source/main_web/index_template.html.
 */
 
 package main_web

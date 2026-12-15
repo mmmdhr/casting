@@ -11,14 +11,14 @@ Some important procedures are:
 
 The procs above are used regardless if you compile using the `build_release`
 script or the `build_hot_reload` script. However, in the hot reload case, the
-contents of this file is compiled as part of `build/hot_reload/game.dll` (or
-.dylib/.so on mac/linux). In the hot reload cases some other procedures are
+contents of this file is compiled as part of `build/hot_reload/game.so` (or
+`.dll`/`.dylib` on Windows/macOS). In the hot reload cases some other procedures are
 also used in order to facilitate the hot reload functionality:
 
-- game_memory: Run just before a hot reload. That way game_hot_reload.exe has a
-	pointer to the game's memory that it can hand to the new game DLL.
+- game_memory: Run just before a hot reload. That way game_hot_reload.bin has a
+	pointer to the game's memory that it can hand to the new game library.
 - game_hot_reloaded: Run after a hot reload so that the `g` global
-	variable can be set to whatever pointer it was in the old DLL.
+	variable can be set to whatever pointer it was in the old library.
 
 NOTE: When compiled as part of `build_release`, `build_debug` or `build_web`
 then this whole package is just treated as a normal Odin package. No DLL is
@@ -533,7 +533,7 @@ game_update :: proc() {
 game_init_window :: proc() {
 	rl.SetTraceLogLevel(.WARNING)
 	rl.SetConfigFlags({.WINDOW_RESIZABLE, .VSYNC_HINT})
-	rl.InitWindow(WINDOW_WIDTH, WINDOW_HEIGHT, "Caster")
+	rl.InitWindow(WINDOW_WIDTH, WINDOW_HEIGHT, "casting")
 
 	// match the target rate to the monitor refresh rate.
 	// keep the old constant value when the rate is not known.
@@ -639,7 +639,7 @@ game_memory_size :: proc() -> int {
 @(export)
 game_hot_reloaded :: proc(old: rawptr) {
 	g = (^Game_Memory)(old)
-	scene_log(.INFO, "startup: caster is starting")
+	scene_log(.INFO, "startup: casting is starting")
 	render_settings.render_width, render_settings.render_height = limited_render_size(
 		render_settings.render_width,
 		render_settings.render_height,
