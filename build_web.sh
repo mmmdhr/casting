@@ -64,7 +64,12 @@ fi
 # the pre-js gives pthread workers the odin_env import functions that
 # odin.js gives only to the page. workers instantiate the transferred
 # module and never run main_start.
-odin build source/main_web -target:js_wasm32 -target-features:atomics -build-mode:obj -define:RAYLIB_WASM_LIB=env.o -define:RAYGUI_WASM_LIB=env.o -vet -strict-style -out:$OUT_DIR/game.wasm.o
+#
+# -o:speed matters here. without it this build ran unoptimized, so
+# the renderer hot loops (mesh intersection in particular) ran at
+# interpreter-like speed in wasm. the release desktop build
+# already uses -o:speed. bounds checks stay on for this build.
+odin build source/main_web -target:js_wasm32 -target-features:atomics -build-mode:obj -define:RAYLIB_WASM_LIB=env.o -define:RAYGUI_WASM_LIB=env.o -vet -strict-style -o:speed -out:$OUT_DIR/game.wasm.o
 
 cp $ODIN_PATH/core/sys/wasm/js/odin.js $OUT_DIR
 
