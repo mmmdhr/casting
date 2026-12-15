@@ -7,7 +7,10 @@ import m "core:math"
 import l "core:math/linalg"
 import rl "vendor:raylib"
 import game "../../source"
+import "core:sync"
 import "core:testing"
+
+renderer_test_mutex: sync.Mutex
 
 // stage lists are built by hand here. no window call runs in these tests.
 
@@ -18,6 +21,8 @@ expect_stage :: proc(t: ^testing.T, stage: game.Render_Stage, width, height: int
 // a square job quarters backwards. the first stage is the small halving preview.
 @(test)
 test_pyramid_stages_square :: proc(t: ^testing.T) {
+	sync.mutex_lock(&renderer_test_mutex)
+	defer sync.mutex_unlock(&renderer_test_mutex)
 	stages: [dynamic]game.Render_Stage
 	defer delete(stages)
 
@@ -44,6 +49,8 @@ test_pyramid_stages_square :: proc(t: ^testing.T) {
 // the preview halves the next stage with a ceiling per dimension.
 @(test)
 test_pyramid_stages_odd_size :: proc(t: ^testing.T) {
+	sync.mutex_lock(&renderer_test_mutex)
+	defer sync.mutex_unlock(&renderer_test_mutex)
 	stages: [dynamic]game.Render_Stage
 	defer delete(stages)
 
@@ -66,6 +73,8 @@ test_pyramid_stages_odd_size :: proc(t: ^testing.T) {
 // small sizes stop at once. no stage size drops to zero.
 @(test)
 test_pyramid_stages_small_sizes :: proc(t: ^testing.T) {
+	sync.mutex_lock(&renderer_test_mutex)
+	defer sync.mutex_unlock(&renderer_test_mutex)
 	stages: [dynamic]game.Render_Stage
 	defer delete(stages)
 
@@ -94,6 +103,8 @@ test_pyramid_stages_small_sizes :: proc(t: ^testing.T) {
 // with progressive render off, only the full stage runs.
 @(test)
 test_pyramid_stages_progressive_off :: proc(t: ^testing.T) {
+	sync.mutex_lock(&renderer_test_mutex)
+	defer sync.mutex_unlock(&renderer_test_mutex)
 	stages: [dynamic]game.Render_Stage
 	defer delete(stages)
 
@@ -109,6 +120,8 @@ test_pyramid_stages_progressive_off :: proc(t: ^testing.T) {
 // not complete the job. without a change, stages advance to the end.
 @(test)
 test_render_stage_action_after_publish :: proc(t: ^testing.T) {
+	sync.mutex_lock(&renderer_test_mutex)
+	defer sync.mutex_unlock(&renderer_test_mutex)
 	testing.expect(t, game.render_stage_action(false, false) == .NEXT_STAGE, "no change on a middle stage must start the next stage")
 	testing.expect(t, game.render_stage_action(false, true) == .COMPLETE, "no change on the last stage must complete the job")
 	testing.expect(t, game.render_stage_action(true, false) == .CANCEL_AFTER_PUBLISH, "a change on a middle stage must publish, then cancel for a restart")
@@ -137,6 +150,8 @@ test_render_stage_action_after_publish :: proc(t: ^testing.T) {
 // workers claim one row at a time. a reset starts the claims again.
 @(test)
 test_render_claim_rows :: proc(t: ^testing.T) {
+	sync.mutex_lock(&renderer_test_mutex)
+	defer sync.mutex_unlock(&renderer_test_mutex)
 	previous_next_row := game.g_render_job.next_row
 
 	heights := [6]int{400, 13, 1, 5, 17, 3}
@@ -163,7 +178,36 @@ test_render_claim_rows :: proc(t: ^testing.T) {
 // the full stage writes every pixel once.
 @(test)
 test_render_worker_owned_rows :: proc(t: ^testing.T) {
-	game.compile_scene()
+	sync.mutex_lock(&renderer_test_mutex)
+	defer sync.mutex_unlock(&renderer_test_mutex)
+	previous_settings := game.render_settings
+	previous_spheres := game.sphere_count
+	previous_surfaces := game.surface_count
+	previous_triangles := game.triangle_count
+	previous_cubes := game.cube_count
+	previous_cones := game.cone_count
+	previous_meshes := game.mesh_count
+	defer {
+		game.render_settings = previous_settings
+		game.sphere_count = previous_spheres
+		game.surface_count = previous_surfaces
+		game.triangle_count = previous_triangles
+		game.cube_count = previous_cubes
+		game.cone_count = previous_cones
+		game.mesh_count = previous_meshes
+	}
+
+	// an empty scene makes every ray miss. the test only checks
+	// row ownership, so it does not need the loaded scene.
+	game.sphere_count = 0
+	game.surface_count = 0
+	game.triangle_count = 0
+	game.cube_count = 0
+	game.cone_count = 0
+	game.mesh_count = 0
+	game.render_settings.background_mode = .PLAIN_COLOR
+	game.render_settings.background_color = rl.BLACK
+	game.render_settings.max_reflection_bounces = 1
 
 	width := 6
 	height := 5
@@ -194,6 +238,7 @@ test_render_worker_owned_rows :: proc(t: ^testing.T) {
 	append(&stages, game.Render_Stage{width = width, height = height})
 
 	previous_job := game.g_render_job
+	defer game.g_render_job = previous_job
 	game.g_render_job = game.Progressive_Render_Job {
 		pixels          = pixels,
 		stages          = stages,
@@ -252,8 +297,6 @@ test_render_worker_owned_rows :: proc(t: ^testing.T) {
 	game.render_worker(2, 2)
 	testing.expectf(t, pixels[0].a == sentinel.a, "invalid worker must not write pixels")
 	testing.expectf(t, game.g_render_job.next_row == 0, "invalid worker must not claim rows, got %v", game.g_render_job.next_row)
-
-	game.g_render_job = previous_job
 }
 
 // a ray miss shows the plain color in plain color mode. the direction
@@ -261,6 +304,8 @@ test_render_worker_owned_rows :: proc(t: ^testing.T) {
 // fallback color, as before.
 @(test)
 test_background_miss_plain_and_skybox :: proc(t: ^testing.T) {
+	sync.mutex_lock(&renderer_test_mutex)
+	defer sync.mutex_unlock(&renderer_test_mutex)
 	previous_mode := game.render_settings.background_mode
 	previous_color := game.render_settings.background_color
 	previous_spheres := game.sphere_count
@@ -268,6 +313,7 @@ test_background_miss_plain_and_skybox :: proc(t: ^testing.T) {
 	previous_triangles := game.triangle_count
 	previous_cubes := game.cube_count
 	previous_cones := game.cone_count
+	previous_meshes := game.mesh_count
 	defer {
 		game.render_settings.background_mode = previous_mode
 		game.render_settings.background_color = previous_color
@@ -276,6 +322,7 @@ test_background_miss_plain_and_skybox :: proc(t: ^testing.T) {
 		game.triangle_count = previous_triangles
 		game.cube_count = previous_cubes
 		game.cone_count = previous_cones
+		game.mesh_count = previous_meshes
 	}
 
 	// an empty scene makes every ray miss.
@@ -284,6 +331,7 @@ test_background_miss_plain_and_skybox :: proc(t: ^testing.T) {
 	game.triangle_count = 0
 	game.cube_count = 0
 	game.cone_count = 0
+	game.mesh_count = 0
 
 	plain := rl.Color{10, 20, 30, 255}
 	fallback := rl.Color{1, 2, 3, 255}
@@ -332,6 +380,8 @@ test_background_miss_plain_and_skybox :: proc(t: ^testing.T) {
 // selected alpha as the fog alpha (see the miss test above).
 @(test)
 test_fog_blends_alpha :: proc(t: ^testing.T) {
+	sync.mutex_lock(&renderer_test_mutex)
+	defer sync.mutex_unlock(&renderer_test_mutex)
 	previous_density := game.render_settings.fog_density
 	defer game.render_settings.fog_density = previous_density
 
@@ -362,6 +412,8 @@ test_fog_blends_alpha :: proc(t: ^testing.T) {
 // one cell is 1 / size in uv. size 4 and dyadic uv values keep floors exact.
 @(test)
 test_checkerboard_uv_offset :: proc(t: ^testing.T) {
+	sync.mutex_lock(&renderer_test_mutex)
+	defer sync.mutex_unlock(&renderer_test_mutex)
 	col1 := rl.Color{255, 0, 0, 255}
 	col2 := rl.Color{0, 0, 255, 255}
 
@@ -417,6 +469,8 @@ checker_mat :: proc(projection: game.Sphere_UV_Projection, scale: rl.Vector2) ->
 // samples as before the scale existed.
 @(test)
 test_checkerboard_uv_scale :: proc(t: ^testing.T) {
+	sync.mutex_lock(&renderer_test_mutex)
+	defer sync.mutex_unlock(&renderer_test_mutex)
 	col1 := rl.Color{255, 0, 0, 255}
 	col2 := rl.Color{0, 0, 255, 255}
 
@@ -441,6 +495,8 @@ test_checkerboard_uv_scale :: proc(t: ^testing.T) {
 // local normal equal to the world normal.
 @(test)
 test_sphere_checker_projection_uv :: proc(t: ^testing.T) {
+	sync.mutex_lock(&renderer_test_mutex)
+	defer sync.mutex_unlock(&renderer_test_mutex)
 	make_sphere :: proc(mat: game.Material, projection: game.Sphere_UV_Projection) -> game.Sphere {
 		sphere := game.Sphere{}
 		sphere.mat = mat
@@ -479,6 +535,8 @@ test_sphere_checker_projection_uv :: proc(t: ^testing.T) {
 // the cap keeps the flat disc uv for both projections.
 @(test)
 test_cone_checker_projection_uv :: proc(t: ^testing.T) {
+	sync.mutex_lock(&renderer_test_mutex)
+	defer sync.mutex_unlock(&renderer_test_mutex)
 	make_cone :: proc(mat: game.Material) -> game.Cone {
 		cone := game.Cone{}
 		cone.mat = mat
@@ -516,6 +574,8 @@ test_cone_checker_projection_uv :: proc(t: ^testing.T) {
 // source adds nothing. zero sources leave only the ambient term.
 @(test)
 test_two_light_shading :: proc(t: ^testing.T) {
+	sync.mutex_lock(&renderer_test_mutex)
+	defer sync.mutex_unlock(&renderer_test_mutex)
 	game.init_scene_objects()
 	saved_lights := game.lights
 	saved_count := game.light_count
