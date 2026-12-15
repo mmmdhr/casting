@@ -283,26 +283,6 @@ gui_wrap_label_row :: proc(id: orui.Id, text: string, color: rl.Color) {
 	)
 }
 
-// a wrapping label with an explicit width. used when a parent width is not definite in its first layout pass.
-gui_wrap_label_width :: proc(id: orui.Id, text: string, color: rl.Color, width: f32) {
-	label_width := orui.percent(1)
-	if width > 0 {
-		label_width = orui.fixed(width)
-	}
-	orui.label(
-		orui.id(id),
-		text,
-		{
-			width = label_width,
-			height = orui.fit(),
-			font_size = GUI_SMALL_FONT_SIZE,
-			color = color,
-			align = {.Start, .Start},
-			overflow = .Wrap,
-		},
-	)
-}
-
 // a button of the given fixed width. the label primitive reports the click.
 gui_button_width :: proc(id: orui.Id, text: string, width: f32) -> bool {
 	return orui.label(

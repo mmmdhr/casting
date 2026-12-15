@@ -355,10 +355,6 @@ file_picker_open_scene_save :: proc(buffer: []u8, length: ^int, initial_path: st
 	file_picker_backend_open_kind(nil, buffer, length, initial_path, .SCENE_SAVE)
 }
 
-file_picker_builtin_open :: proc(material: ^Material, buffer: []u8, length: ^int, initial_path: string) {
-	file_picker_builtin_open_kind(material, buffer, length, initial_path, .IMAGE)
-}
-
 file_picker_builtin_open_kind :: proc(material: ^Material, buffer: []u8, length: ^int, initial_path: string, kind: File_Picker_Kind) {
 	file_picker_close()
 

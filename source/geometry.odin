@@ -123,17 +123,6 @@ euler_rotation_matrix :: proc(rotation_degrees: rl.Vector3) -> l.Matrix3f32 {
 	return l.matrix3_from_euler_angles(rotation.z, rotation.y, rotation.x, .ZYX)
 }
 
-local_to_world_vector :: proc(rotation_degrees, vector: rl.Vector3) -> rl.Vector3 {
-	rotation_mat := euler_rotation_matrix(rotation_degrees)
-	return l.matrix_mul_vector(rotation_mat, vector)
-}
-
-world_to_local_vector :: proc(rotation_degrees, vector: rl.Vector3) -> rl.Vector3 {
-	rotation_mat := euler_rotation_matrix(rotation_degrees)
-	// for an orthonormal rotation matrix, the inverse equals the transpose.
-	return l.matrix_mul_vector(l.transpose(rotation_mat), vector)
-}
-
 // the overlapping two-hemisphere projection of a unit normal.
 orthographic_uv :: proc(normal: rl.Vector3) -> rl.Vector2 {
 	return rl.Vector2{0.5 + normal.y * 0.5, 0.5 - normal.z * 0.5}

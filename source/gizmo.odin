@@ -83,7 +83,6 @@ Gizmo_Result :: struct {
 	drag_started:           bool,
 	dragging:               bool,
 	hovered:                bool,
-	hover_axis:             int,
 	drag_axis:              int,
 	translation_delta:      rl.Vector3,
 	rotation_axis:          rl.Vector3,
@@ -96,7 +95,6 @@ Gizmo_Result :: struct {
 // all three axes share one world length that gives this length for a transverse axis.
 // a foreshortened axis then draws shorter, as perspective requires.
 GIZMO_HANDLE_LENGTH_PIXELS :: f32(64)
-GIZMO_HANDLE_HIT_DISTANCE :: f32(11)
 // an axis shorter than this on screen draws as a dot at the pivot, with no line.
 // the label still draws at the dot.
 GIZMO_DOT_THRESHOLD_PIXELS :: f32(2)
@@ -278,30 +276,6 @@ gizmo_view_project_point :: proc(
 	return
 }
 
-// project one world point with explicit older inputs.
-// this wrapper builds the same view that gizmo_view_project_point uses.
-gizmo_project_point :: proc(
-	world_position: rl.Vector3,
-	viewport_rectangle: rl.Rectangle,
-	render_width_value: i32,
-	render_height_value: i32,
-	camera_rotation: l.Matrix3f32,
-) -> (screen_position: rl.Vector2, in_front: bool) {
-	view: Gizmo_View
-	view.origin = render_settings.camera_origin
-	view.rotation = camera_rotation
-	view.viewport = viewport_rectangle
-	view.render_width = render_width_value
-	view.render_height = render_height_value
-
-	aspect_ratio := f32(RENDER_WIDTH) / f32(RENDER_HEIGHT)
-	if render_width_value > 0 && render_height_value > 0 {
-		aspect_ratio = f32(render_width_value) / f32(render_height_value)
-	}
-	view.screen_plane = get_screen_plane(aspect_ratio, render_settings.field_of_view_degrees)
-	return gizmo_view_project_point(view, world_position)
-}
-
 // return the one world length shared by all three axes.
 // the length gives the target screen length for an axis across the view.
 // it grows with the depth to the origin, so the gizmo size stays stable on screen.
@@ -412,17 +386,6 @@ gizmo_perpendicular_basis :: proc(direction: rl.Vector3) -> (first: rl.Vector3, 
 	first = l.normalize(l.cross(reference_direction, normalized_direction))
 	second = l.cross(normalized_direction, first)
 	return
-}
-
-// find the closest point on a screen segment.
-gizmo_closest_point_on_segment :: proc(point: rl.Vector2, segment_start: rl.Vector2, segment_end: rl.Vector2) -> rl.Vector2 {
-	segment_vector := segment_end - segment_start
-	segment_length_squared := l.dot(segment_vector, segment_vector)
-	if segment_length_squared <= 1e-12 {
-		return segment_start
-	}
-	fraction := clamp(l.dot(point - segment_start, segment_vector) / segment_length_squared, 0, 1)
-	return segment_start + segment_vector * fraction
 }
 
 gizmo_point_distance :: proc(first_point: rl.Vector2, second_point: rl.Vector2) -> f32 {
@@ -719,7 +682,6 @@ gizmo_draw :: proc(
 	interface_blocks_input: bool,
 ) -> Gizmo_Result {
 	result: Gizmo_Result
-	result.hover_axis = -1
 	result.drag_axis = -1
 	result.scale_factor = {1, 1, 1}
 	if transform == nil {
