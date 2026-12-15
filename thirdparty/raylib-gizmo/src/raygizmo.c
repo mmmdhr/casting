@@ -1116,7 +1116,7 @@ static void GizmoHandleInput(const GizmoData* data)
 					// down on x is positive about +x for a camera looking along -y, top toward the viewer;
 					// down on y is positive about +y for the default camera looking along -x, where +y points screen right.
 					// flip a sign in rotateSign below to reverse that axis; tune GIZMO_ROTATE_DEG_PER_PIXEL for sensitivity.
-					static const float GIZMO_ROTATE_DEG_PER_PIXEL = 0.25f;
+					static const float GIZMO_ROTATE_DEG_PER_PIXEL = 0.35f;
 					static const float rotateSign[GIZMO_AXIS_COUNT] = { 1.0f, 1.0f, 1.0f }; // GZ_AXIS_X, GZ_AXIS_Y, GZ_AXIS_Z
 					GIZMO.activeTransform->rotation = GIZMO.startTransform.rotation;
 					//SetMouseCursor(MOUSE_CURSOR_RESIZE_EW);
