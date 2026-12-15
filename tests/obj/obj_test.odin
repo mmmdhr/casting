@@ -6,7 +6,9 @@ package obj_test
 
 import game "../../source"
 import "core:math"
+import l "core:math/linalg"
 import "core:testing"
+import rl "vendor:raylib"
 
 // one test on purpose. the runner uses threads, and the mesh
 // check changes the same global scene. run them in order.
@@ -20,6 +22,7 @@ test_obj :: proc(t: ^testing.T) {
 	check_parse_bad_input(t)
 	check_mesh_intersection_uv_and_face_normal(t)
 	check_mesh_intersection_smooth_normal(t)
+	check_mesh_accel_matches_linear(t)
 	check_mesh_add_gizmo_delete(t)
 }
 
@@ -137,6 +140,170 @@ check_mesh_intersection_smooth_normal :: proc(t: ^testing.T) {
 	// no uv data keeps the barycentric uv, like a triangle.
 	check_close(t, hit.uv.x, 0.25, "fallback uv x")
 	check_close(t, hit.uv.y, 0.25, "fallback uv y")
+}
+
+accel_ray_mismatch :: proc(mesh: ^game.Mesh, origin, dir: rl.Vector3) -> bool {
+	linear := game.ray_intersects_mesh_linear(mesh^, origin, dir)
+	accel := game.ray_intersects_mesh_accel(mesh, origin, dir, -1, false, 1e30)
+	if (linear.dist < 0) != (accel.dist < 0) {
+		return true
+	}
+	if linear.dist < 0 {
+		return false
+	}
+	if math.abs(accel.dist - linear.dist) > 1e-4 * max(f32(1), linear.dist) {
+		return true
+	}
+	if math.abs(accel.uv.x - linear.uv.x) > 1e-3 || math.abs(accel.uv.y - linear.uv.y) > 1e-3 {
+		return true
+	}
+	return false
+}
+
+check_mesh_accel_matches_linear :: proc(t: ^testing.T) {
+	// synthetic mesh: a uv/norm triangle, an exact duplicate of
+	// it with different uv data (tie break), a degenerate
+	// collinear face, and a second triangle off-axis.
+	text := "v -1 -1 0\nv 1 -1 0\nv 1 1 0\nv 0 2 2\nv 2 2 2\nv 2 0 2\n" +
+		"v 0 0 0\nv 1 0 0\nv 2 0 0\n" +
+		"vt 0 0\nvt 1 0\nvt 0 1\nvt 10 10\nvt 11 10\nvt 10 11\n" +
+		"vn 0 0 1\nvn 0 0 1\nvn 0 0 1\n" +
+		"f 1/1/1 2/2/2 3/3/3\n" +
+		"f 1/4/1 2/5/2 3/6/3\n" +
+		"f 7 8 8\n" +
+		"f 4 5 6\n"
+
+	mesh, ok := game.obj_parse_text(text)
+	testing.expect(t, ok, "synthetic mesh must parse")
+	defer game.mesh_free_data(&mesh)
+
+	mesh.x, mesh.y, mesh.z = 0.5, -0.25, 1
+	mesh.rotation = {10, 20, 30}
+	mesh.scale = {2, 0.5, 1.5}
+	mesh.rotation_matrix = game.euler_rotation_matrix(mesh.rotation)
+
+	// the public proc on an uncompiled mesh is the linear scan.
+	testing.expect(t, !mesh.accel.valid, "a fresh mesh must not claim a valid accel")
+	testing.expect(t, len(mesh.accel.nodes) == 0, "a fresh mesh must hold no bvh nodes")
+
+	game.mesh_compile_accel(&mesh)
+	testing.expect(t, mesh.accel.valid, "the compiled mesh must claim a valid accel")
+	testing.expect(t, len(mesh.accel.nodes) > 0, "the compiled mesh must hold bvh nodes")
+	testing.expectf(t, len(mesh.accel.face_indices) == 3, "the degenerate face must stay out of the bvh, got %v of %v faces", len(mesh.accel.face_indices), len(mesh.faces))
+	if len(mesh.accel.face_indices) != 3 {
+		return
+	}
+
+	mismatches := 0
+	// axis rays, back rays, parallel rays, and inside rays.
+	for xi in -3 ..= 3 {
+		for yi in -3 ..= 3 {
+			origin := rl.Vector3{f32(xi), f32(yi), -5}
+			if accel_ray_mismatch(&mesh, origin, {0, 0, 1}) {
+				mismatches += 1
+			}
+			if accel_ray_mismatch(&mesh, origin, {0, 0, -1}) {
+				mismatches += 1
+			}
+			if accel_ray_mismatch(&mesh, origin, {1, 0, 0}) {
+				mismatches += 1
+			}
+			if accel_ray_mismatch(&mesh, {0, 0, 0}, l.normalize(rl.Vector3{f32(xi) * 0.3, f32(yi) * 0.3, 1})) {
+				mismatches += 1
+			}
+			if accel_ray_mismatch(&mesh, origin, l.normalize(rl.Vector3{f32(xi) * 0.2, f32(yi) * 0.2 - 0.1, 1})) {
+				mismatches += 1
+			}
+		}
+	}
+	testing.expectf(t, mismatches == 0, "synthetic accel must match linear, got %v mismatches", mismatches)
+
+	// the duplicate face ties at equal distance. the lower
+	// face index wins, so the accel uv follows the first face.
+	centre := game.mesh_world_pos(mesh, {( -1 + 1 + 1) / 3.0, (-1 - 1 + 1) / 3.0, 0})
+	centre_origin := centre + rl.Vector3{0, 0, -5}
+	linear_hit := game.ray_intersects_mesh_linear(mesh, centre_origin, {0, 0, 1})
+	accel_hit := game.ray_intersects_mesh_accel(&mesh, centre_origin, {0, 0, 1}, -1, false, 1e30)
+	testing.expect(t, linear_hit.dist >= 0, "the tie ray must hit")
+	testing.expect(t, accel_hit.dist >= 0, "the tie ray must hit the accel")
+	if linear_hit.dist >= 0 && accel_hit.dist >= 0 {
+		check_close(t, accel_hit.dist, linear_hit.dist, "tie distance")
+		check_close(t, accel_hit.uv.x, linear_hit.uv.x, "tie uv x keeps the first face")
+		check_close(t, accel_hit.uv.y, linear_hit.uv.y, "tie uv y keeps the first face")
+	}
+
+	// limit and prior-distance semantics of the accel proc.
+	any_hit := game.ray_intersects_mesh_accel(&mesh, centre_origin, {0, 0, 1}, 100, true, 1e30)
+	testing.expectf(t, any_hit.dist >= 0, "any-hit within the limit must hit, got %v (nearest %v)", any_hit.dist, accel_hit.dist)
+	beyond := game.ray_intersects_mesh_accel(&mesh, centre_origin, {0, 0, 1}, 0.5, true, 1e30)
+	testing.expect(t, beyond.dist < 0, "any-hit past the limit must miss")
+	if accel_hit.dist >= 0 {
+		exact := game.ray_intersects_mesh_accel(&mesh, centre_origin, {0, 0, 1}, accel_hit.dist, false, 1e30)
+		testing.expect(t, exact.dist >= 0, "nearest accepts a hit exactly at the limit")
+		blocked := game.ray_intersects_mesh_accel(&mesh, centre_origin, {0, 0, 1}, -1, false, accel_hit.dist)
+		testing.expect(t, blocked.dist < 0, "nearest must not replace an equal prior distance")
+	}
+
+	// a by-value copy with a new transform runs the linear
+	// scan against the new transform, not the compiled accel.
+	draft := mesh
+	draft.x, draft.y, draft.z = 5, 5, 5
+	draft.rotation = {0, 0, 45}
+	draft.rotation_matrix = game.euler_rotation_matrix(draft.rotation)
+	draft_hit := game.ray_intersects_mesh(draft, {5, 5, -5}, {0, 0, 1})
+	draft_linear := game.ray_intersects_mesh_linear(draft, {5, 5, -5}, {0, 0, 1})
+	testing.expect(t, (draft_hit.dist < 0) == (draft_linear.dist < 0), "the draft copy must follow the linear scan")
+	if draft_hit.dist >= 0 && draft_linear.dist >= 0 {
+		check_close(t, draft_hit.dist, draft_linear.dist, "draft copy distance")
+	}
+
+	// the teapot through the compiled accel, rotated and
+	// scaled. a fixed-seed lcg keeps the rays deterministic.
+	teapot, loaded := game.obj_load_file("assets/utah_teapot.obj")
+	testing.expect(t, loaded, "the teapot obj must load")
+	if !loaded {
+		return
+	}
+	defer game.mesh_free_data(&teapot)
+	teapot.x, teapot.y, teapot.z = 0, 0, 1
+	teapot.rotation = {15, 25, 90}
+	teapot.scale = {0.6, 0.6, 0.6}
+	teapot.rotation_matrix = game.euler_rotation_matrix(teapot.rotation)
+	game.mesh_compile_accel(&teapot)
+	testing.expect(t, teapot.accel.valid, "the teapot accel must be valid")
+	testing.expect(t, len(teapot.accel.face_indices) == 3552, "all teapot faces must be valid for the bvh")
+
+	seed: u32 = 2166136261
+	next_unit := proc(seed: ^u32) -> f32 {
+		seed^ = seed^ * 1664525 + 1013904223
+		return f32(seed^ >> 8) / f32(1 << 24)
+	}
+	teapot_mismatches := 0
+	teapot_hits := 0
+	for i in 0 ..< 400 {
+		origin := rl.Vector3{
+			(next_unit(&seed) - 0.5) * 6,
+			(next_unit(&seed) - 0.5) * 6,
+			-4 - next_unit(&seed) * 3,
+		}
+		dir := l.normalize(rl.Vector3{
+			(next_unit(&seed) - 0.5) * 1.2,
+			(next_unit(&seed) - 0.5) * 1.2,
+			1,
+		})
+		if i % 3 == 0 {
+			dir = l.normalize(rl.Vector3{0.2 - origin.x * 0.1, 0.2 - origin.y * 0.1, 4})
+		}
+		linear := game.ray_intersects_mesh_linear(teapot, origin, dir)
+		if linear.dist >= 0 {
+			teapot_hits += 1
+		}
+		if accel_ray_mismatch(&teapot, origin, dir) {
+			teapot_mismatches += 1
+		}
+	}
+	testing.expectf(t, teapot_mismatches == 0, "teapot accel must match linear, got %v mismatches", teapot_mismatches)
+	testing.expect(t, teapot_hits > 50, "the teapot rays must actually hit")
 }
 
 check_mesh_add_gizmo_delete :: proc(t: ^testing.T) {
