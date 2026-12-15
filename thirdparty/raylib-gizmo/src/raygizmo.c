@@ -1107,33 +1107,32 @@ static void GizmoHandleInput(const GizmoData* data)
 				break;
 			case GZ_ACTION_ROTATE:
 				{
-					// CASTING ADAPTATION: rotate by the signed angle between the last mouse offset and the new mouse offset.
-					// both offsets are projected into the ring plane of the active axis.
-					// upstream uses the pointer step dotted with the camera right and up sum. that step ignores the grab point on the ring.
-					// a full turn with the upstream step nets zero rotation, so multiturn drags cannot accumulate.
-					// this patch keeps the per frame incremental update below, so many small steps still add up over many turns.
+					// CASTING ADAPTATION: rotate by a fixed number of degrees per pixel of mouse travel.
+					// the old signed angle between world mouse offsets, taken at the camera-to-object distance,
+					// sped up with camera distance, so the same drag rotated much more from far away.
+					// linear pixel travel is distance independent: the same drag gives the same rotation at any distance.
+					// horizontal travel (md.x) drives the z axis; vertical travel (md.y, down positive) drives the x and y axes.
+					// signs are +1 on every axis: right on z is positive about +z (counterclockwise from above);
+					// down on x is positive about +x for a camera looking along -y, top toward the viewer;
+					// down on y is positive about +y for the default camera looking along -x, where +y points screen right.
+					// flip a sign in rotateSign below to reverse that axis; tune GIZMO_ROTATE_DEG_PER_PIXEL for sensitivity.
+					static const float GIZMO_ROTATE_DEG_PER_PIXEL = 0.25f;
+					static const float rotateSign[GIZMO_AXIS_COUNT] = { 1.0f, 1.0f, 1.0f }; // GZ_AXIS_X, GZ_AXIS_Y, GZ_AXIS_Z
 					GIZMO.activeTransform->rotation = GIZMO.startTransform.rotation;
 					//SetMouseCursor(MOUSE_CURSOR_RESIZE_EW);
-					const Vector3 center = GIZMO.activeTransform->translation;
+					const Vector2 mouseDelta = GetMouseDelta();
 
 					for (int i = 0; i < GIZMO_AXIS_COUNT; ++i)
 					{
 						if (!IsGizmoAxisActive(i)) continue;
 
-						const Vector3 axis = data->axis[i];
-						Vector3 previousOffset = Vector3Subtract(GIZMO.startWorldMouse, center);
-						Vector3 currentOffset = Vector3Subtract(endWorldMouse, center);
-						previousOffset = Vector3Subtract(previousOffset, Vector3Scale(axis, Vector3DotProduct(previousOffset, axis)));
-						currentOffset = Vector3Subtract(currentOffset, Vector3Scale(axis, Vector3DotProduct(currentOffset, axis)));
+						const float pixels = (i == GZ_AXIS_Z) ? mouseDelta.x : mouseDelta.y;
+						if (pixels == 0.0f) continue;
 
-						if (Vector3Length(previousOffset) <= 1e-9f || Vector3Length(currentOffset) <= 1e-9f) continue;
+						const float delta = pixels * GIZMO_ROTATE_DEG_PER_PIXEL * DEG2RAD * rotateSign[i];
+						if (delta == 0.0f) continue;
 
-						const float sineValue = Vector3DotProduct(Vector3CrossProduct(previousOffset, currentOffset), axis);
-						const float cosineValue = Vector3DotProduct(previousOffset, currentOffset);
-						if (sineValue == 0.0f && cosineValue == 0.0f) continue;
-
-						const float delta = atan2f(sineValue, cosineValue);
-						const Quaternion q = QuaternionFromAxisAngle(axis, delta);
+						const Quaternion q = QuaternionFromAxisAngle(data->axis[i], delta);
 						GIZMO.activeTransform->rotation = QuaternionMultiply(q, GIZMO.activeTransform->rotation);
 					}
 					//BUG FIXED: Updating the transform "starting point" prevents uncontrolled rotations in local mode
