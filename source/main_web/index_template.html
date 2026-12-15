@@ -342,9 +342,13 @@
 						var memoryObject = castingWasmMemory;
 						if (!memoryObject && typeof wasmMemory !== "undefined") memoryObject = wasmMemory;
 						if (!memoryObject) throw new Error("wasm memory missing");
-						var nameBytes = new Uint8Array(memoryObject.buffer, e.web_picture_name(), e.web_picture_name_length());
+						// copy the bytes out of the shared wasm memory first.
+						// textdecoder and blob reject views backed by a
+						// sharedarraybuffer, and slice makes a plain copy.
+
+						var nameBytes = new Uint8Array(memoryObject.buffer, e.web_picture_name(), e.web_picture_name_length()).slice();
 						var name = new TextDecoder("utf-8").decode(nameBytes);
-						var bytes = new Uint8Array(memoryObject.buffer, e.web_picture_data(), length);
+						var bytes = new Uint8Array(memoryObject.buffer, e.web_picture_data(), length).slice();
 						var blob = new Blob([bytes], { type: "image/png" });
 						var url = URL.createObjectURL(blob);
 						var link = document.createElement("a");
@@ -373,9 +377,13 @@
 						var memoryObject = castingWasmMemory;
 						if (!memoryObject && typeof wasmMemory !== "undefined") memoryObject = wasmMemory;
 						if (!memoryObject) throw new Error("wasm memory missing");
-						var nameBytes = new Uint8Array(memoryObject.buffer, e.web_scene_name(), e.web_scene_name_length());
+						// copy the bytes out of the shared wasm memory first.
+						// textdecoder and blob reject views backed by a
+						// sharedarraybuffer, and slice makes a plain copy.
+
+						var nameBytes = new Uint8Array(memoryObject.buffer, e.web_scene_name(), e.web_scene_name_length()).slice();
 						var name = new TextDecoder("utf-8").decode(nameBytes);
-						var bytes = new Uint8Array(memoryObject.buffer, e.web_scene_data(), length);
+						var bytes = new Uint8Array(memoryObject.buffer, e.web_scene_data(), length).slice();
 						var blob = new Blob([bytes], { type: "application/octet-stream" });
 						var url = URL.createObjectURL(blob);
 						var link = document.createElement("a");
