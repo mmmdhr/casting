@@ -2,9 +2,9 @@
 
 ![Casting editor with a rendered scene between the settings and inspector panels](screenshot.png)
 
-casting is a small ray tracer written in Odin. Raylib draws the window and the GUI, and the same renderer code runs on the desktop and in the browser. In the GUI you can change the camera, objects, materials, and lights. The picture updates in stages — first a low-resolution preview, then the full image — because worker threads trace the rows while the editor stays usable.
+casting is a small ray tracer written in Odin. Raylib draws the window and the GUI, and the same renderer code runs on the desktop and in the browser. In the GUI you can change the camera, objects, materials, and lights.
 
-Try it in the browser: <https://mmmdhr.github.io/casting/>
+Try it in your browser: <https://mmmdhr.github.io/casting/>
 
 ## How it renders
 
