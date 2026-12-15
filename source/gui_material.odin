@@ -3,7 +3,7 @@ package game
 import "core:fmt"
 import m "core:math"
 import "core:strings"
-import orui "./orui"
+import orui "../thirdparty/orui/src"
 import rl "vendor:raylib"
 
 // this file holds the material editor for the object inspector window.

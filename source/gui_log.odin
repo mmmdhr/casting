@@ -2,7 +2,7 @@ package game
 
 import "core:fmt"
 import "core:strings"
-import orui "./orui"
+import orui "../thirdparty/orui/src"
 import rl "vendor:raylib"
 
 // this file holds the messages that the window shows to the user.

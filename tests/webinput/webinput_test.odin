@@ -4,7 +4,7 @@ package webinput_test
 // and core:os panics at compile time on js/wasm. the web build compiles source/ only.
 //
 // this file guards the web keyboard path for text fields. the chain is:
-// orui reads typed text with raylib GetCharPressed in source/orui/input.odin.
+// orui reads typed text with raylib GetCharPressed in thirdparty/orui/src/input.odin.
 // on the web, raylib gets each character from the emscripten glfw char
 // callback. emscripten raises that callback from the window keypress event.
 // a browser does not fire keypress for a key whose keydown event was

@@ -4,7 +4,7 @@ import "core:fmt"
 import "core:slice"
 import "core:strings"
 import "core:sync"
-import orui "./orui"
+import orui "../thirdparty/orui/src"
 import rl "vendor:raylib"
 
 // this file holds the file picker for the material editor.

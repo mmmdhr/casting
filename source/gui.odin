@@ -5,10 +5,10 @@ import "core:math"
 import l "core:math/linalg"
 import "core:strconv"
 import "core:strings"
-import orui "./orui"
+import orui "../thirdparty/orui/src"
 import rl "vendor:raylib"
 
-// the gui uses the vendored orui package in source/orui.
+// the gui uses the orui submodule package in thirdparty/orui/src.
 // orui reads raylib input itself at orui.begin. this file feeds it no events.
 // orui has element, label, container, and text input primitives only.
 // buttons, radios, checkboxes, sliders, sections, and windows below build on those primitives.
