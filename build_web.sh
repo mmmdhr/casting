@@ -92,6 +92,11 @@ files="$OUT_DIR/game.wasm.o $OUT_DIR/sdl_emscripten_dialog.o $OUT_DIR/raygizmo.o
 # resizable buffer in every browser, and the workers do not start
 # with it in firefox. the pthreads-mem-growth warning is a speed
 # note for js code. it is not a correctness problem.
+#
+# the stack gets 4 mib because the scene decoder needs a frame of
+# about 400 kib: the scene struct is 31336 bytes on wasm32 and the
+# decoder zeroes it in its prologue. the default emscripten stack
+# is only 64 kib, so the decoder ran past the stack and trapped.
 emcc_flags=(
 	-sUSE_GLFW=3
 	-sUSE_SDL=3
@@ -101,6 +106,7 @@ emcc_flags=(
 	"-sPTHREAD_POOL_SIZE=Math.max(1,Math.min(16,((navigator.hardwareConcurrency||2)-1)))"
 	-sALLOW_MEMORY_GROWTH=1
 	-sINITIAL_MEMORY=268435456
+	"-sSTACK_SIZE=4194304"
 	--shell-file source/main_web/index_template.html
 	--preload-file assets
 	--pre-js source/main_web/web_worker_pre.js
