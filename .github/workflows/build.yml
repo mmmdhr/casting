@@ -37,6 +37,7 @@ jobs:
 
       - name: Run tests
         run: |
+          export LD_LIBRARY_PATH="$(odin root)/vendor/raylib/linux:$LD_LIBRARY_PATH"
           for d in tests/*/; do
             odin test "$d" -strict-style -vet -define:RAYLIB_SHARED=true
           done
