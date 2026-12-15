@@ -34,3 +34,9 @@ jobs:
 
       - name: Build web
         run: ./build_web.sh
+
+      - name: Run tests
+        run: |
+          for d in tests/*/; do
+            odin test "$d" -strict-style -vet -define:RAYLIB_SHARED=true
+          done
