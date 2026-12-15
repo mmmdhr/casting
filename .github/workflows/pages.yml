@@ -1,0 +1,55 @@
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: laytan/setup-odin@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          release: dev-2026-10
+
+      - uses: mymindstorm/setup-emsdk@v14
+
+      - uses: actions/configure-pages@v5
+
+      - name: Install Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y build-essential clang libasound2-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev libglu1-mesa-dev libsdl3-dev procps libxcursor-dev libxinerama-dev libwayland-dev libxkbcommon-dev
+
+      - name: Build web
+        run: ./build_web.sh
+
+      - name: Inject cross-origin isolation service worker
+        run: python3 .github/pages/inject_coi.py build/web
+
+      - run: touch build/web/.nojekyll
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
