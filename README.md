@@ -4,6 +4,8 @@
 
 casting is a small ray tracer written in Odin. Raylib draws the window and the GUI, and the same renderer code runs on the desktop and in the browser. In the GUI you can change the camera, objects, materials, and lights. The picture updates in stages — first a low-resolution preview, then the full image — because worker threads trace the rows while the editor stays usable.
 
+Try it in the browser: <https://mmmdhr.github.io/casting/>
+
 ## How it renders
 
 casting doesn't use a rasterizer or a GPU pipeline. It uses the CPU instead. Each pixel sends one ray from the camera, and the program finds where the ray hits a sphere, cube, cone, triangle, or surface by direct math. The pixel is shaded at the exact hit point, so there's no blending of values across a triangle and no depth buffer to worry about. This is ray tracing (Whitted-style, if you want the name): for a reflection the tracer sends a new ray from the hit point and repeats this for each bounce, up to the bounce limit. Not a path-tracing like in Cyberpunk 2077, where rays move in random directions and the picture builds itself from noisy Monte Carlo samples: here the reflections always give the same result, and the progressive stages are stages of resolution, not collecting samples. The renderer is multithreaded: permanent worker threads claim rows one at a time (all cores but one, at most 16; the web build uses browser threads the same way), the main thread draws the window and the GUI, and since each row is independent the result doesn't depend on the order. The cost is speed, because a heavy scene at a large size is slow and there's no hardware acceleration. A part of the goal was also to see how much you can get out of a modern CPU, keeping the code more or less clean and in a normal Odin style.
@@ -33,6 +35,10 @@ python3 serve_web.py build/web 8765       # then open http://127.0.0.1:8765/
 ```
 
 Use `serve_web.py` instead of a plain static server: it sends the COOP and COEP headers that give the page the cross-origin isolation `SharedArrayBuffer` and the wasm worker threads need.
+
+### Deploy
+
+The `Pages` workflow builds the web app and publishes it to GitHub Pages on every push to `main`. The deployment injects a small service worker for cross-origin isolation, since GitHub Pages cannot send those headers itself (see `.github/pages/`).
 
 ## Controls
 
