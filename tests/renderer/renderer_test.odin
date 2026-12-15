@@ -516,6 +516,24 @@ test_sphere_checker_projection_uv :: proc(t: ^testing.T) {
 	hit = game.ray_intersects_sphere(ortho_sphere, {-5, 0, 0}, {1, 0, 0})
 	expect_uv(t, hit.uv, 0.5, 0.5, "sphere equator -x orthographic")
 
+	// off-center back/front pair. the ray along +x at y 0.48, z 0.64 hits
+	// where x = -sqrt(1 - 0.48^2 - 0.64^2) = -sqrt(0.36) = -0.6, so the
+	// normal is (-0.6, 0.48, 0.64). unmirrored u is 0.5 + 0.5*0.48 = 0.74
+	// and v is 0.5 - 0.5*0.64 = 0.18. the back hemisphere mirrors u to
+	// 1 - 0.74 = 0.26. the front mirror point (same y and z, x +0.6) keeps
+	// u 0.74.
+	back_hit := game.ray_intersects_sphere(ortho_sphere, {-5, 0.48, 0.64}, {1, 0, 0})
+	expect_uv(t, back_hit.uv, 0.26, 0.18, "sphere back off-center orthographic mirrors u")
+
+	front_hit := game.ray_intersects_sphere(ortho_sphere, {5, 0.48, 0.64}, {-1, 0, 0})
+	expect_uv(t, front_hit.uv, 0.74, 0.18, "sphere front off-center orthographic keeps u")
+
+	// the front u gradient is (-0.288, 0.7696, -0.3072). the unflipped back
+	// gradient is (0.288, 0.7696, -0.3072), so mirroring negates it to
+	// (-0.288, -0.7696, 0.3072). magnitudes are equal, so the back tangent
+	// shares the front tangent x and opposes its y and z.
+	testing.expectf(t, abs(back_hit.tangent.x - front_hit.tangent.x) < 1e-5 && abs(back_hit.tangent.y + front_hit.tangent.y) < 1e-5 && abs(back_hit.tangent.z + front_hit.tangent.z) < 1e-5, "sphere back orthographic tangent flips u: front %v, back %v", front_hit.tangent, back_hit.tangent)
+
 	equirect_sphere := make_sphere(checker_mat(.EQUIRECTANGULAR, {1, 1}), .ORTHOGRAPHIC)
 	hit = game.ray_intersects_sphere(equirect_sphere, {0, 5, 0}, {0, -1, 0})
 	expect_uv(t, hit.uv, 0.75, 0.5, "sphere equator +y equirectangular")

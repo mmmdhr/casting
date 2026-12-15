@@ -188,6 +188,10 @@ sphere_uv_basis :: proc(
 	switch projection {
 	case .ORTHOGRAPHIC:
 		u_gradient = rl.Vector3{0, 1, 0} - n.y * n
+		// the back hemisphere mirrors u, so its u direction flips too.
+		if n.x < 0 {
+			u_gradient = -u_gradient
+		}
 		v_gradient = rl.Vector3{0, 0, -1} + n.z * n
 	case .EQUIRECTANGULAR:
 		radial := m.sqrt(n.x * n.x + n.y * n.y)
@@ -280,6 +284,11 @@ ray_intersects_sphere :: proc(sphere: Sphere, origin, dir: rl.Vector3) -> Inters
 			switch projection {
 			case .ORTHOGRAPHIC:
 				uv = orthographic_uv(local_normal)
+				// the back hemisphere is seen from the opposite side, so
+				// mirror its u or texture text reads backwards from behind.
+				if local_normal.x < 0 {
+					uv.x = 1 - uv.x
+				}
 			case .EQUIRECTANGULAR:
 				uv = equirectangular_uv(local_normal)
 			}
