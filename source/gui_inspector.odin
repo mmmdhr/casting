@@ -12,7 +12,7 @@ package game
 import "core:fmt"
 import m "core:math"
 import l "core:math/linalg"
-import orui "./orui"
+import orui "../thirdparty/orui/src"
 import "core:strings"
 import rl "vendor:raylib"
 

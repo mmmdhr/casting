@@ -27,6 +27,12 @@ Ambient (indirect) light would need sky rays for each pixel and each bounce if w
 
 You need Odin in `PATH`. The web build also needs Emscripten (`emcc`, or set `EMSCRIPTEN_SDK_DIR` to point to the SDK), while the server script needs Python 3.
 
+After cloning, fetch the submodules once.
+
+```sh
+git submodule update --init --recursive
+```
+
 ```sh
 ./build_release.sh                        # -> build/release/game_release.bin (assets copied alongside)
 ./build/release/game_release.bin
@@ -60,7 +66,7 @@ The tests use the real renderer and executor without opening a window: `for d in
 - Utah Teapot (1976 version) by Jim Blinn (University of Utah)
 - Skybox ([kloofendal_48d_partly_cloudy_puresky](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky)) by Poly Haven
 - Water textures `assets/water.png` and `assets/water_normal.png` by the uncredited ChatGPT dataset authors
-- [orui](source/orui/LICENSE) by andzdroid
+- [orui](thirdparty/orui/LICENSE) by andzdroid
 - [raylib-gizmo](https://github.com/cloudofoz/raylib-gizmo) by claudio z. (@cloudofoz)
 - [Hot Reload game template](https://github.com/karl-zylinski/odin-raylib-hot-reload-game-template) by Karl Zylinski
 

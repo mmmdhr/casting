@@ -1,0 +1,3 @@
+[submodule "thirdparty/orui"]
+	path = thirdparty/orui
+	url = https://github.com/andzdroid/orui
